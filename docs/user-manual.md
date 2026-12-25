@@ -18,6 +18,7 @@ If `-u` is not given, commands ask for the username. All of them ask for the pas
 | `create-container <name>` | 2 | Create a container |
 | `show-container <search> [--print]` | 3 | View, edit and delete its secrets |
 | `add-secret <search>` | 4 | Add a secret |
+| `generate-secret <search> <name> [options]` | 4, with `Ctrl+G` | Add a secret with a random password |
 | `delete-container <search> [--yes]` | 5 | Delete a container and its secrets |
 | `link-google-drive` | 6 | Give access to Google Drive |
 | `backup-to-google-drive` | 7 | Upload a backup |
@@ -39,6 +40,31 @@ If `-u` is not given, commands ask for the username. All of them ask for the pas
 If you create a container with a name that already exists, PyCryptoVault adds `_2` to the new one.
 
 `add-secret` opens a screen to write the name and the content of the secret. Press Enter to continue, `Esc` to cancel or `Ctrl+U` to clear the line.
+
+### Random passwords
+
+When writing the content of a secret, both to add it and to edit it, press `Ctrl+G` to generate a random password:
+
+| Key | Action |
+| --- | --- |
+| Left / Right | Change the length by 1 |
+| Down / Up | Change the length by 10 |
+| `1` to `4` | Use or not lowercase letters, uppercase letters, digits and symbols |
+| Enter | Generate the password and save the secret |
+| `Esc` | Go back without generating it |
+
+By default it has 20 characters of all the types. The length can be from 8 to 128, and the password has at least one character of each selected type. **When editing, it replaces the previous content, which cannot be recovered.**
+
+The `generate-secret` command adds a new secret with a random password:
+
+```bash
+python pycryptovault.py -u alice generate-secret web github
+python pycryptovault.py -u alice generate-secret web bank --length 12 --no-symbols
+```
+
+The other options are `--no-lowercase`, `--no-uppercase` and `--no-digits`. The name of the secret stays in the history of your shell, but the password does not. In both cases the password is saved without showing it: use `show-container` to see it.
+
+### Viewing secrets
 
 `show-container` opens a screen with the secrets, with their content hidden:
 

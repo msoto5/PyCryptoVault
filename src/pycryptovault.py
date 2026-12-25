@@ -10,7 +10,9 @@ from getpass import getpass
 import logging
 from backup import BackupError, CREDENTIALS_PATH
 from models import (ContainerNotFoundError, InvalidContainerNameError,
-                    SecretNotFoundError)
+                    InvalidSecretNameError, SecretNotFoundError)
+from passwords import (CHARACTER_SETS, DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH,
+                       PasswordOptionsError, generate_password)
 from vault_app import PyCryptoVault, AuthSystem, AuthException, FileCorruptedException
 
 SESSION_TIMEOUT = 300   # Seconds without activity
@@ -18,7 +20,8 @@ MAX_LOGIN_ATTEMPTS = 3
 
 # Errors that are explained to the user without ending the program
 USER_ERRORS = (ContainerNotFoundError, InvalidContainerNameError,
-               SecretNotFoundError, FileCorruptedException)
+               InvalidSecretNameError, SecretNotFoundError,
+               PasswordOptionsError, FileCorruptedException)
 
 class SessionTimeout(Exception):
     """Raised when the user has been inactive for too long."""
@@ -143,6 +146,35 @@ def parse_args():
         help="Container ID or name"
     )
 
+    # Command: generate-secret
+    parser_generate = subparsers.add_parser(
+        "generate-secret",
+        help="Add a secret with a random password, which is not printed"
+    )
+    parser_generate.add_argument(
+        "search",
+        help="Container ID or name"
+    )
+    parser_generate.add_argument(
+        "name",
+        help="Name for the new secret"
+    )
+    parser_generate.add_argument(
+        "--length",
+        type=int,
+        default=DEFAULT_LENGTH,
+        help=f"From {MIN_LENGTH} to {MAX_LENGTH} characters (default: {DEFAULT_LENGTH})"
+    )
+    for name in CHARACTER_SETS:
+        parser_generate.add_argument(
+            f"--no-{name}",
+            dest="excluded_sets",
+            action="append_const",
+            const=name,
+            default=[],
+            help=f"Do not use {name}"
+        )
+
     # Command: link-google-drive
     subparsers.add_parser(
         "link-google-drive",
@@ -220,6 +252,10 @@ def execute_command(cmds, vault: PyCryptoVault):
     elif cmds.command == "add-secret":
         add_secret(vault, cmds.search)
 
+    elif cmds.command == "generate-secret":
+        generate_secret(vault, cmds.search, cmds.name, cmds.length,
+                        [s for s in CHARACTER_SETS if s not in cmds.excluded_sets])
+
     elif cmds.command == "delete-user":
         delete_user(vault, skip_confirm=cmds.yes)
     
@@ -241,6 +277,7 @@ def execute_command(cmds, vault: PyCryptoVault):
 # scroll history of the terminal.
 KEYS_ENTER = ("\n", "\r", curses.KEY_ENTER)
 KEY_ESCAPE = "\x1b"
+KEY_CTRL_G = "\x07"
 KEY_CTRL_U = "\x15"
 HIDDEN_CONTENT = "********"     # Does not reveal the length
 
@@ -294,8 +331,11 @@ def curses_read_key(window):
             if time.monotonic() - start >= SESSION_TIMEOUT:
                 raise SessionTimeout() from None
 
-def curses_get_input(window, prompt, y, x, text=""):
+def curses_get_input(window, prompt, y, x, text="", generate=None):
     """Reads a line, which can start with some text.
+
+    Ctrl+G calls generate, if given. The line is what it returns, or the user
+    continues writing if it returns None.
 
     Returns:
         str: The line, or None if the user cancels with Esc.
@@ -318,10 +358,51 @@ def curses_get_input(window, prompt, y, x, text=""):
             return None
         if key == KEY_CTRL_U:
             text = ""
+        elif key == KEY_CTRL_G and generate:
+            generated = generate()
+            if generated is not None:
+                return generated
         elif key in ("\b", "\x7f", curses.KEY_BACKSPACE):
             text = text[:-1]
         elif isinstance(key, str) and key.isprintable():
             text += key
+
+def curses_generate_password(window):
+    """Asks for the options of a random password, which is never shown.
+
+    Returns:
+        str: The password, or None if the user cancels.
+    """
+    length = DEFAULT_LENGTH
+    sets = list(CHARACTER_SETS)
+    steps = {curses.KEY_LEFT: -1, curses.KEY_RIGHT: 1,
+             curses.KEY_DOWN: -10, curses.KEY_UP: 10}
+
+    while True:
+        curses_set_cursor(False)
+        window.erase()
+        curses_draw(window, 0, "Random password for the content of the secret")
+        curses_draw(window, 2, f"Length: {length}")
+        for i, name in enumerate(CHARACTER_SETS, start=1):
+            mark = "x" if name in sets else " "
+            curses_draw(window, 2 + i, f"{i}. [{mark}] {name}")
+        curses_draw(window, 8, "Left/Right: length -1/+1   Down/Up: length -10/+10")
+        curses_draw(window, 9, "1-4: on/off   Enter: generate and save   Esc: back")
+        window.refresh()
+
+        key = curses_read_key(window)
+        if key in KEYS_ENTER:
+            return generate_password(length, sets)
+        if key == KEY_ESCAPE:
+            return None
+        if key in steps:
+            length = max(min(length + steps[key], MAX_LENGTH), MIN_LENGTH)
+        elif key in ("1", "2", "3", "4"):
+            name = list(CHARACTER_SETS)[int(key) - 1]
+            if name not in sets:
+                sets.append(name)
+            elif len(sets) > 1:     # At least one is needed
+                sets.remove(name)
 
 def curses_secret_form(window, title, name="", content=""):
     """Asks for the name and content of a secret.
@@ -329,15 +410,29 @@ def curses_secret_form(window, title, name="", content=""):
     Returns:
         tuple: (name, content), or None if the user cancels.
     """
-    curses_set_cursor(True)
-    window.erase()
-    curses_draw(window, 0, title)
-    curses_draw(window, 5, "Enter: continue   Esc: cancel   Ctrl+U: clear line")
+    def draw():
+        curses_set_cursor(True)
+        window.erase()
+        curses_draw(window, 0, title)
+        curses_draw(window, 5, "Enter: continue   Esc: cancel   Ctrl+U: clear line")
 
+    def draw_content_step():
+        draw()
+        curses_draw(window, 2, f"Secret name: {name}")
+        curses_draw(window, 6, "Ctrl+G: generate a random password")
+
+    def generate():
+        password = curses_generate_password(window)
+        if password is None:
+            draw_content_step()
+        return password
+
+    draw()
     name = curses_get_input(window, "Secret name: ", 2, 0, name)
     if name is None:
         return None
-    content = curses_get_input(window, "Secret content: ", 3, 0, content)
+    draw_content_step()
+    content = curses_get_input(window, "Secret content: ", 3, 0, content, generate)
     if content is None:
         return None
     return name, content
@@ -455,6 +550,15 @@ def add_secret(vault: PyCryptoVault, search):
         print(f"Secret added to container '{container.name}' successfully.")
     else:
         print("Operation canceled. No secret has been added.")
+
+def generate_secret(vault: PyCryptoVault, search, name, length, sets):
+    # Control characters could alter the terminal with show-container --print
+    if not name.strip() or not name.isprintable():
+        raise InvalidSecretNameError()
+    container = vault.add_secret_search(search, name,
+                                        generate_password(length, sets))
+    print(f"Secret with a random password added to container "
+          f"'{container.name}' successfully.")
 
 def show_container(vault: PyCryptoVault, search, print_secrets=False):
     container = vault.list_containers(search)

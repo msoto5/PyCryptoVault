@@ -25,6 +25,7 @@ Up/Down: select  Enter: show/hide  e: edit  d: delete  q: exit
 - Several users on the same computer, each with their own password and keys
 - Containers encrypted with AES-256-GCM, so any modified file is detected
 - Secrets are viewed and edited in a separate screen, and do not stay in the terminal history
+- Random password generator, which saves the password without showing it
 - Sessions close after 5 minutes without activity
 - Optional backup to Google Drive, already encrypted and with access only to its own files
 - Interactive menu, and commands that can be used in scripts
