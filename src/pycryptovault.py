@@ -9,6 +9,7 @@ from contextlib import suppress
 from getpass import getpass
 import logging
 from backup import BackupError, CREDENTIALS_PATH
+from clipboard import MAX_SECONDS, Clipboard, ClipboardError
 from models import (ContainerNotFoundError, InvalidContainerNameError,
                     InvalidSecretNameError, SecretNotFoundError)
 from passwords import (CHARACTER_SETS, DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH,
@@ -59,6 +60,12 @@ def parse_args():
     parser.add_argument(
         "-u", "--user",
         help="Specify the username to use for CLI operations"
+    )
+    parser.add_argument(
+        "--clipboard",
+        action="store_true",
+        help="Allow copying secrets to the clipboard with 'c' when viewing them. "
+             f"It is cleared within {MAX_SECONDS} seconds"
     )
     
     # Subparser for commands
@@ -228,7 +235,7 @@ def restore_backup(vault: PyCryptoVault):
         print("Operation canceled. The local data has not been changed.")
     return result == "restored"
 
-def execute_command(cmds, vault: PyCryptoVault):
+def execute_command(cmds, vault: PyCryptoVault, clipboard=None):
     if cmds.command == "search-container":
         if cmds.search:
             container = vault.list_containers(cmds.search)
@@ -244,7 +251,8 @@ def execute_command(cmds, vault: PyCryptoVault):
         print(f"Container '{new_container.name}' created successfully.")
 
     elif cmds.command == "show-container":
-        show_container(vault, cmds.search, print_secrets=cmds.print)
+        show_container(vault, cmds.search, print_secrets=cmds.print,
+                       clipboard=clipboard)
 
     elif cmds.command == "delete-container":
         delete_container(vault, cmds.search, skip_confirm=cmds.yes)
@@ -456,16 +464,20 @@ def curses_add_secret(stdscr: curses.window, search, vault: PyCryptoVault):
 
     return container
 
-def curses_view_container(stdscr: curses.window, container, vault: PyCryptoVault):
+def curses_view_container(stdscr: curses.window, container, vault: PyCryptoVault,
+                          clipboard=None):
     """Shows the secrets of a container, which can be edited and deleted.
 
-    The content is hidden, and only the selected secret can be revealed.
+    The content is hidden, and only the selected secret can be revealed. It
+    can also be copied, without revealing it, if there is a clipboard.
     """
     secrets = vault.show_container(container.id)
     selected = 0
     revealed = False
     top = 0             # First visible line
     follow = True       # Scroll to keep the selected secret visible
+    message = ""        # Shown until the next key
+    copy_help = "c: copy  " if clipboard else ""
 
     while True:
         height, width = stdscr.getmaxyx()
@@ -499,11 +511,14 @@ def curses_view_container(stdscr: curses.window, container, vault: PyCryptoVault
         curses_draw(stdscr, 0, f"Container '{container.name}'")
         for y, (text, attributes) in enumerate(lines[top:top + page], start=2):
             curses_draw(stdscr, y, text, attributes)
+        if message:
+            curses_draw(stdscr, height - 2, message)
         curses_draw(stdscr, height - 1, "Up/Down: select  Enter: show/hide  "
-                                        "e: edit  d: delete  q: exit")
+                                        f"{copy_help}e: edit  d: delete  q: exit")
         stdscr.refresh()
 
         key = curses_read_key(stdscr)
+        message = ""
         follow = key not in (curses.KEY_NPAGE, curses.KEY_PPAGE)
         if key in ("q", KEY_ESCAPE):
             return
@@ -519,6 +534,12 @@ def curses_view_container(stdscr: curses.window, container, vault: PyCryptoVault
             revealed = False
         elif key in KEYS_ENTER or key == " ":
             revealed = not revealed
+        elif key == "c" and clipboard:
+            try:
+                clipboard.copy(secrets[selected].data)
+                message = f"Copied. It will be cleared within {MAX_SECONDS} seconds."
+            except ClipboardError as e:
+                message = f"Error: {e}"
         elif key == "e":
             secret = secrets[selected]
             new = curses_secret_form(stdscr, f"Editing '{secret.name}'",
@@ -560,7 +581,8 @@ def generate_secret(vault: PyCryptoVault, search, name, length, sets):
     print(f"Secret with a random password added to container "
           f"'{container.name}' successfully.")
 
-def show_container(vault: PyCryptoVault, search, print_secrets=False):
+def show_container(vault: PyCryptoVault, search, print_secrets=False,
+                   clipboard=None):
     container = vault.list_containers(search)
     secrets = vault.show_container(container.id)   # Fails now if it cannot be opened
     if print_secrets:
@@ -573,7 +595,7 @@ def show_container(vault: PyCryptoVault, search, print_secrets=False):
         print("Error: secrets are only shown in an interactive terminal. "
               "Use --print to write them anyway.")
     else:
-        run_screen(curses_view_container, container, vault)
+        run_screen(curses_view_container, container, vault, clipboard)
 
 def delete_container(vault: PyCryptoVault, search, skip_confirm=False):
     container = vault.list_containers(search)
@@ -630,7 +652,7 @@ def register_user(vault: PyCryptoVault, username):
     print(f"User {username} registered successfully.")
     return
 
-def run_pycryptovault(args):
+def run_pycryptovault(args, clipboard=None):
     logging.basicConfig(
         level=logging.INFO,
         format='[{levelname}] {message}',
@@ -679,15 +701,15 @@ def run_pycryptovault(args):
         return
 
     try:
-        execute_command(args, vault)
+        execute_command(args, vault, clipboard)
     except USER_ERRORS + (SessionTimeout,) as e:
         print("Error:", e)
 
-def start_terminal_ui():
+def start_terminal_ui(clipboard=None):
     vault = PyCryptoVault()
-    menu_start(vault)
+    menu_start(vault, clipboard)
 
-def menu_start(vault: PyCryptoVault):
+def menu_start(vault: PyCryptoVault, clipboard=None):
     failed_attempts = 0
 
     while True:
@@ -729,9 +751,9 @@ def menu_start(vault: PyCryptoVault):
             continue
 
         failed_attempts = 0
-        menu_user(vault)
+        menu_user(vault, clipboard)
 
-def menu_user(vault: PyCryptoVault):
+def menu_user(vault: PyCryptoVault, clipboard=None):
     try:
         while True:
             print("\n--- User Menu ---")
@@ -749,7 +771,7 @@ def menu_user(vault: PyCryptoVault):
 
             option = session_input("Select an option: ")
             try:
-                if not run_menu_option(option, vault):
+                if not run_menu_option(option, vault, clipboard):
                     return
             except USER_ERRORS as e:
                 print("Error:", e)
@@ -759,7 +781,7 @@ def menu_user(vault: PyCryptoVault):
         vault.logout()
         delete_credentials()
 
-def run_menu_option(option, vault: PyCryptoVault):
+def run_menu_option(option, vault: PyCryptoVault, clipboard=None):
     """Runs an option of the user menu.
 
     Returns:
@@ -773,7 +795,8 @@ def run_menu_option(option, vault: PyCryptoVault):
         container = vault.create_container(session_input("Enter container name: "))
         print(f"Container '{container.name}' created successfully.")
     elif option == "3":
-        show_container(vault, session_input("Enter container ID or name: "))
+        show_container(vault, session_input("Enter container ID or name: "),
+                       clipboard=clipboard)
     elif option == "4":
         add_secret(vault, session_input("Enter container ID or name: "))
     elif option == "5":
@@ -800,10 +823,16 @@ def main():
     args = parse_args()
 
     try:
+        clipboard = Clipboard() if args.clipboard else None
+    except ClipboardError as e:
+        print("Error:", e)
+        return
+
+    try:
         if args.command:
-            run_pycryptovault(args)
+            run_pycryptovault(args, clipboard)
         else:
-            start_terminal_ui()
+            start_terminal_ui(clipboard)
     except (KeyboardInterrupt, EOFError):
         print("\nInterrupted. Exiting safely.")
         delete_credentials()

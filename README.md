@@ -26,6 +26,7 @@ Up/Down: select  Enter: show/hide  e: edit  d: delete  q: exit
 - Containers encrypted with AES-256-GCM, so any modified file is detected
 - Secrets are viewed and edited in a separate screen, and do not stay in the terminal history
 - Random password generator, which saves the password without showing it
+- Optional copy to the clipboard, which is cleared within 10 seconds
 - Sessions close after 5 minutes without activity
 - Optional backup to Google Drive, already encrypted and with access only to its own files
 - Interactive menu, and commands that can be used in scripts
@@ -87,6 +88,7 @@ flowchart TD
 - **Weak passwords.** Someone with a copy of the files can try passwords offline. PBKDF2 makes each attempt slow, but cannot save an easy password.
 - **Old copies.** If someone replaces your files with an older, complete and valid copy, PyCryptoVault does not notice.
 - **Metadata.** User names and the number and size of the containers are visible. Their names and contents are not.
+- **Clipboard history.** If you turn on the clipboard, other programs can read a copied secret, and a clipboard manager may keep it.
 - **A compromised computer.** Malware running as your user can read the memory, the keyboard or the screen.
 
 The [development notes](docs/development.md) explain the design in more detail.
