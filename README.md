@@ -1,0 +1,115 @@
+# PyCryptoVault
+
+[![Tests](https://github.com/msoto5/PyCryptoVault/actions/workflows/tests.yml/badge.svg)](https://github.com/msoto5/PyCryptoVault/actions/workflows/tests.yml)
+
+PyCryptoVault is a command-line vault for passwords and other secrets, written in Python. Secrets are grouped in containers, each one encrypted with its own key, and can be backed up to Google Drive.
+
+It started as a lab project for the Cybersecurity course at Universidad Autónoma de Madrid (UAM) in 2025, and was later updated with authenticated encryption, safer file handling and automated tests.
+
+> [!WARNING]
+> This is an educational project and has not been audited. Do not use it as your only password manager.
+
+```text
+Container 'web'
+
+> github:
+    correct-horse-battery-staple
+  mail: ********
+  bank: ********
+
+Up/Down: select  Enter: show/hide  e: edit  d: delete  q: exit
+```
+
+## Features
+
+- Several users on the same computer, each with their own password and keys
+- Containers encrypted with AES-256-GCM, so any modified file is detected
+- Secrets are viewed and edited in a separate screen, and do not stay in the terminal history
+- Sessions close after 5 minutes without activity
+- Optional backup to Google Drive, already encrypted and with access only to its own files
+- Interactive menu, and commands that can be used in scripts
+
+## Installation
+
+PyCryptoVault needs Python 3.13 or later on Linux. It uses `curses` and Unix signals, so on Windows it needs WSL.
+
+```bash
+git clone https://github.com/msoto5/PyCryptoVault.git
+cd PyCryptoVault
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+## Usage
+
+```bash
+cd src
+python pycryptovault.py        # Interactive menu
+python pycryptovault.py -h     # List of commands
+```
+
+A first example with commands:
+
+```bash
+python pycryptovault.py -u alice register
+python pycryptovault.py -u alice create-container web
+python pycryptovault.py -u alice add-secret web
+python pycryptovault.py -u alice show-container web
+```
+
+The [user manual](docs/user-manual.md) explains every command, how to set up Google Drive and how to run the demo.
+
+## How it protects your secrets
+
+```mermaid
+flowchart TD
+    P([Password]) -->|PBKDF2 + salt| K1[Password key]
+    K1 -->|decrypts| K2[RSA private key]
+    K2 -->|verifies and decrypts| K3[User key]
+    K3 -->|decrypts| K4[Container keys]
+    K4 -->|decrypt| C[(Secrets)]
+```
+
+| Purpose | Algorithm |
+| --- | --- |
+| Deriving a key from the password | PBKDF2-HMAC-SHA256, 1,000,000 iterations, random salt for each user |
+| Encrypting containers and their index | AES-256-GCM, with a new random nonce each time a file is saved |
+| Protecting the user key | RSA-3072 with OAEP, signed with PSS |
+
+- Every encrypted file is bound to its type and its owner or container, so files cannot be swapped.
+- Files can only be read by their owner, and are replaced atomically: an interrupted save does not damage the previous version.
+- The restored backup is validated before it replaces the local data.
+
+### What it does not protect against
+
+- **Weak passwords.** Someone with a copy of the files can try passwords offline. PBKDF2 makes each attempt slow, but cannot save an easy password.
+- **Old copies.** If someone replaces your files with an older, complete and valid copy, PyCryptoVault does not notice.
+- **Metadata.** User names and the number and size of the containers are visible. Their names and contents are not.
+- **A compromised computer.** Malware running as your user can read the memory, the keyboard or the screen.
+
+The [development notes](docs/development.md) explain the design in more detail.
+
+## Tests
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The tests do not need a Google account and never use the network or your real data. GitHub Actions runs them on every pull request, and Dependabot keeps the dependencies up to date.
+
+## Documentation
+
+- [User manual](docs/user-manual.md)
+- [Development notes](docs/development.md): architecture, file format and design decisions
+- [Requirements](docs/requirements.md): what the project had to do and how it does it
+
+## Authors
+
+- Miguel Soto Martín ([@msoto5](https://github.com/msoto5))
+- Antonio Van-Oers ([@omg-56](https://github.com/omg-56))
+
+## License
+
+[MIT](LICENSE)

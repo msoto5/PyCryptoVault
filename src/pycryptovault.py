@@ -1,0 +1,711 @@
+import argparse
+import curses
+import signal
+import sys
+import time
+import os
+import unicodedata
+from contextlib import suppress
+from getpass import getpass
+import logging
+from backup import BackupError, CREDENTIALS_PATH
+from models import (ContainerNotFoundError, InvalidContainerNameError,
+                    SecretNotFoundError)
+from vault_app import PyCryptoVault, AuthSystem, AuthException, FileCorruptedException
+
+SESSION_TIMEOUT = 300   # Seconds without activity
+MAX_LOGIN_ATTEMPTS = 3
+
+# Errors that are explained to the user without ending the program
+USER_ERRORS = (ContainerNotFoundError, InvalidContainerNameError,
+               SecretNotFoundError, FileCorruptedException)
+
+class SessionTimeout(Exception):
+    """Raised when the user has been inactive for too long."""
+
+    def __init__(self):
+        super().__init__("Session closed due to inactivity.")
+
+def _raise_timeout(signum, frame):
+    raise SessionTimeout()
+
+def session_input(prompt):
+    """Like input(), but raises SessionTimeout if the user does not answer.
+
+    The alarm is only active while waiting for the user, so it can never
+    interrupt an operation that is writing files.
+    """
+    previous = signal.signal(signal.SIGALRM, _raise_timeout)
+    signal.setitimer(signal.ITIMER_REAL, SESSION_TIMEOUT)
+    try:
+        return input(prompt)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+def delete_credentials():
+    if os.path.exists(CREDENTIALS_PATH):
+        os.remove(CREDENTIALS_PATH)
+        print("Credentials file deleted.")
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="PyCryptoVault: container and secrets management application"
+    )
+
+    parser.add_argument(
+        "-u", "--user",
+        help="Specify the username to use for CLI operations"
+    )
+    
+    # Subparser for commands
+    subparsers = parser.add_subparsers(
+        dest="command",
+        help="Available commands"
+    )
+
+    # Command: register
+    subparsers.add_parser(
+        "register",
+        help="Register a new user with a username and password"
+    )
+
+    # Command: delete-user
+    parser_delete_user = subparsers.add_parser(
+        "delete-user",
+        help="Delete the user and all their containers"
+    )
+    parser_delete_user.add_argument(
+        "-y", "--yes",
+        action="store_true",
+        help="Do not ask for confirmation"
+    )
+
+    # Command: search-container
+    parser_search = subparsers.add_parser(
+        "search-container",
+        help="Show all containers or a specific container by ID or name"
+    )
+    parser_search.add_argument(
+        "search",
+        nargs="?",
+        default=None,
+        help="Optional container ID or name to search for"
+    )
+
+    # Command: create-container
+    parser_create = subparsers.add_parser(
+        "create-container",
+        help="Create a new container with the specified name"
+    )
+    parser_create.add_argument(
+        "name",
+        help="Name for the new container"
+    )
+
+    # Command: show-container
+    parser_show = subparsers.add_parser(
+        "show-container",
+        help="View, edit and delete the secrets of a container"
+    )
+    parser_show.add_argument(
+        "search",
+        help="Container ID or name"
+    )
+    parser_show.add_argument(
+        "--print",
+        action="store_true",
+        help="Print the secrets. They will stay in the terminal history"
+    )
+
+    # Command: delete-container
+    parser_delete = subparsers.add_parser(
+        "delete-container",
+        help="Delete a container by ID or name"
+    )
+    parser_delete.add_argument(
+        "search",
+        help="Container ID or name"
+    )
+    parser_delete.add_argument(
+        "-y", "--yes",
+        action="store_true",
+        help="Do not ask for confirmation"
+    )
+
+    # Command: add-secret
+    parser_add_secret = subparsers.add_parser(
+        "add-secret",
+        help="Add a secret to a container"
+    )
+    parser_add_secret.add_argument(
+        "search",
+        help="Container ID or name"
+    )
+
+    # Command: link-google-drive
+    subparsers.add_parser(
+        "link-google-drive",
+        help="Link Google Drive account"
+    )
+
+    # Command: backup-to-google-drive
+    subparsers.add_parser(
+        "backup-to-google-drive",
+        help="Backup to Google Drive"
+    )
+
+    # Command: load-backup-from-google-drive
+    subparsers.add_parser(
+        "load-backup-from-google-drive",
+        help="Load backup from Google Drive"
+    )
+
+    args = parser.parse_args()
+    return args
+
+def run_drive_action(action, success_message):
+    try:
+        action()
+    except BackupError as e:
+        print("Error:", e)
+        return
+    print(success_message)
+
+def confirm_restore(backup_date):
+    print(f"The local data is different from the backup of {backup_date}.")
+    return confirm("Replace the data of ALL local users with the backup?")
+
+def restore_backup(vault: PyCryptoVault):
+    """Restores the backup from Google Drive.
+
+    Returns:
+        bool: True if the local data was replaced, which ends the session.
+    """
+    try:
+        result = vault.load_backup_from_google_drive(confirm_restore)
+    except BackupError as e:
+        print("Error:", e)
+        return False
+
+    if result == "restored":
+        print("Backup restored successfully. Please login again.")
+    elif result == "unchanged":
+        print("The local data is the same as the backup. Nothing to restore.")
+    else:
+        print("Operation canceled. The local data has not been changed.")
+    return result == "restored"
+
+def execute_command(cmds, vault: PyCryptoVault):
+    if cmds.command == "search-container":
+        if cmds.search:
+            container = vault.list_containers(cmds.search)
+            print(f"Container found: {container}")
+        else:
+            containers = vault.list_containers()
+            print("Containers:")
+            for container in containers:
+                print("-", container)
+
+    elif cmds.command == "create-container":
+        new_container = vault.create_container(cmds.name)
+        print(f"Container '{new_container.name}' created successfully.")
+
+    elif cmds.command == "show-container":
+        show_container(vault, cmds.search, print_secrets=cmds.print)
+
+    elif cmds.command == "delete-container":
+        delete_container(vault, cmds.search, skip_confirm=cmds.yes)
+
+    elif cmds.command == "add-secret":
+        add_secret(vault, cmds.search)
+
+    elif cmds.command == "delete-user":
+        delete_user(vault, skip_confirm=cmds.yes)
+    
+    elif cmds.command == "link-google-drive":
+        run_drive_action(vault.link_google_drive, "Google Drive account linked successfully.")
+
+    elif cmds.command == "backup-to-google-drive":
+        run_drive_action(vault.backup_to_google_drive, "Backup to Google Drive completed successfully.")
+
+    elif cmds.command == "load-backup-from-google-drive":
+        restore_backup(vault)
+
+    else:
+        print("Invalid command. Use -h for help.")
+        return
+
+### CURSES SCREENS
+# Secrets are only shown in these screens, so that they do not stay in the
+# scroll history of the terminal.
+KEYS_ENTER = ("\n", "\r", curses.KEY_ENTER)
+KEY_ESCAPE = "\x1b"
+KEY_CTRL_U = "\x15"
+HIDDEN_CONTENT = "********"     # Does not reveal the length
+
+def run_screen(screen, *args):
+    """Opens a curses screen and wipes it when it is closed."""
+    def run(stdscr):
+        curses.set_escdelay(25)     # Otherwise Esc takes one second
+        try:
+            return screen(stdscr, *args)
+        finally:
+            stdscr.erase()
+            stdscr.refresh()
+
+    return curses.wrapper(run)
+
+def text_width(text):
+    """Columns used in the terminal: some characters use two, others none."""
+    return sum(0 if unicodedata.combining(c)
+               else 2 if unicodedata.east_asian_width(c) in "WF" else 1
+               for c in text)
+
+def wrap_text(text, width):
+    lines = [""]
+    for char in text:
+        if not char.isprintable():
+            char = char.encode("unicode_escape").decode()
+        if lines[-1] and text_width(lines[-1] + char) > width:
+            lines.append("")
+        lines[-1] += char
+    return lines
+
+def curses_draw(window, y, text, attributes=curses.A_NORMAL):
+    """Draws a line, cutting what does not fit in the window."""
+    height, width = window.getmaxyx()
+    if 0 <= y < height:
+        with suppress(curses.error):
+            window.addstr(y, 0, wrap_text(text, max(width - 1, 1))[0], attributes)
+
+def curses_set_cursor(visible):
+    with suppress(curses.error):    # Not supported by all terminals
+        curses.curs_set(1 if visible else 0)
+
+def curses_read_key(window):
+    """Reads a key, raising SessionTimeout if the user does not press any."""
+    start = time.monotonic()
+    window.timeout(int(SESSION_TIMEOUT * 1000))
+    while True:
+        try:
+            return window.get_wch()
+        except curses.error:
+            if time.monotonic() - start >= SESSION_TIMEOUT:
+                raise SessionTimeout() from None
+
+def curses_get_input(window, prompt, y, x, text=""):
+    """Reads a line, which can start with some text.
+
+    Returns:
+        str: The line, or None if the user cancels with Esc.
+    """
+    while True:
+        # Only the end of the text is shown if it does not fit in the line
+        available = max(window.getmaxyx()[1] - x - len(prompt) - 1, 1)
+        visible = text[-available:]
+        while text_width(visible) > available:
+            visible = visible[1:]
+        window.move(y, x)
+        window.clrtoeol()
+        window.addstr(y, x, prompt + visible)
+        window.refresh()
+
+        key = curses_read_key(window)
+        if key in KEYS_ENTER:
+            return text
+        if key == KEY_ESCAPE:
+            return None
+        if key == KEY_CTRL_U:
+            text = ""
+        elif key in ("\b", "\x7f", curses.KEY_BACKSPACE):
+            text = text[:-1]
+        elif isinstance(key, str) and key.isprintable():
+            text += key
+
+def curses_secret_form(window, title, name="", content=""):
+    """Asks for the name and content of a secret.
+
+    Returns:
+        tuple: (name, content), or None if the user cancels.
+    """
+    curses_set_cursor(True)
+    window.erase()
+    curses_draw(window, 0, title)
+    curses_draw(window, 5, "Enter: continue   Esc: cancel   Ctrl+U: clear line")
+
+    name = curses_get_input(window, "Secret name: ", 2, 0, name)
+    if name is None:
+        return None
+    content = curses_get_input(window, "Secret content: ", 3, 0, content)
+    if content is None:
+        return None
+    return name, content
+
+def curses_add_secret(stdscr: curses.window, search, vault: PyCryptoVault):
+    """Returns the container, or None if the user cancels."""
+    secret = curses_secret_form(
+        stdscr, f"Adding a secret to {search}. "
+                "Please, complete the following information:")
+    if not secret:
+        return None
+
+    container = vault.add_secret_search(search=search,
+                                     secret_name=secret[0],
+                                     secret_content=secret[1])
+
+    stdscr.erase()
+    curses_draw(stdscr, 0, f"Secret saved securely in {container.name}. "
+                           "Press any key to exit.")
+    curses_read_key(stdscr)
+
+    return container
+
+def curses_view_container(stdscr: curses.window, container, vault: PyCryptoVault):
+    """Shows the secrets of a container, which can be edited and deleted.
+
+    The content is hidden, and only the selected secret can be revealed.
+    """
+    secrets = vault.show_container(container.id)
+    selected = 0
+    revealed = False
+    top = 0             # First visible line
+    follow = True       # Scroll to keep the selected secret visible
+
+    while True:
+        height, width = stdscr.getmaxyx()
+        page = max(height - 4, 1)
+
+        lines = []
+        for i, secret in enumerate(secrets):
+            if i != selected:
+                lines.append((f"  {secret.name}: {HIDDEN_CONTENT}", curses.A_NORMAL))
+                continue
+            first = len(lines)
+            if revealed:
+                lines.append((f"> {secret.name}:", curses.A_REVERSE))
+                lines += [("    " + line, curses.A_NORMAL)
+                          for line in wrap_text(secret.data, max(width - 5, 1))]
+            else:
+                lines.append((f"> {secret.name}: {HIDDEN_CONTENT}", curses.A_REVERSE))
+            last = len(lines) - 1
+        if not secrets:
+            first = last = 0
+            lines.append(("  There are no secrets.", curses.A_NORMAL))
+
+        if follow:
+            if last >= top + page:
+                top = last - page + 1
+            top = min(top, first)
+        top = max(min(top, len(lines) - page), 0)
+
+        curses_set_cursor(False)
+        stdscr.erase()
+        curses_draw(stdscr, 0, f"Container '{container.name}'")
+        for y, (text, attributes) in enumerate(lines[top:top + page], start=2):
+            curses_draw(stdscr, y, text, attributes)
+        curses_draw(stdscr, height - 1, "Up/Down: select  Enter: show/hide  "
+                                        "e: edit  d: delete  q: exit")
+        stdscr.refresh()
+
+        key = curses_read_key(stdscr)
+        follow = key not in (curses.KEY_NPAGE, curses.KEY_PPAGE)
+        if key in ("q", KEY_ESCAPE):
+            return
+        if key == curses.KEY_NPAGE:
+            top += page
+        elif key == curses.KEY_PPAGE:
+            top -= page
+        elif not secrets:
+            continue
+        elif key in (curses.KEY_UP, curses.KEY_DOWN):
+            step = 1 if key == curses.KEY_DOWN else -1
+            selected = max(min(selected + step, len(secrets) - 1), 0)
+            revealed = False
+        elif key in KEYS_ENTER or key == " ":
+            revealed = not revealed
+        elif key == "e":
+            secret = secrets[selected]
+            new = curses_secret_form(stdscr, f"Editing '{secret.name}'",
+                                     secret.name, secret.data)
+            revealed = False
+            if new:
+                vault.edit_secret(container.id, secret, *new)
+                secrets = vault.show_container(container.id)
+        elif key == "d":
+            secret = secrets[selected]
+            stdscr.move(height - 1, 0)
+            stdscr.clrtoeol()
+            curses_draw(stdscr, height - 1, f"Delete? (y/n) '{secret.name}'")
+            stdscr.refresh()
+            if curses_read_key(stdscr) in ("y", "Y"):
+                vault.delete_secret(container.id, secret)
+                secrets = vault.show_container(container.id)
+                selected = max(min(selected, len(secrets) - 1), 0)
+                revealed = False
+
+### COMMANDS SHARED BY THE CLI AND THE MENU
+def confirm(question):
+    return session_input(f"{question} (y/n): ").strip().lower() == "y"
+
+def add_secret(vault: PyCryptoVault, search):
+    vault.show_container_search(search)    # Fails now if it cannot be opened
+    container = run_screen(curses_add_secret, search, vault)
+    if container:
+        print(f"Secret added to container '{container.name}' successfully.")
+    else:
+        print("Operation canceled. No secret has been added.")
+
+def show_container(vault: PyCryptoVault, search, print_secrets=False):
+    container = vault.list_containers(search)
+    secrets = vault.show_container(container.id)   # Fails now if it cannot be opened
+    if print_secrets:
+        print(f"Secrets in container '{container.name}':")
+        for secret in secrets:
+            print("-", secret)
+    elif not secrets:
+        print(f"Container '{container.name}' has no secrets.")
+    elif not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("Error: secrets are only shown in an interactive terminal. "
+              "Use --print to write them anyway.")
+    else:
+        run_screen(curses_view_container, container, vault)
+
+def delete_container(vault: PyCryptoVault, search, skip_confirm=False):
+    container = vault.list_containers(search)
+    if not skip_confirm and not confirm(
+            f"Delete container '{container.name}' and all its secrets?"):
+        print("Operation canceled.")
+        return
+    vault.delete_container(container.id)
+    print(f"Container '{container.name}' deleted successfully.")
+
+def delete_user(vault: PyCryptoVault, skip_confirm=False):
+    """Returns True if the user has been deleted, which ends the session."""
+    if not skip_confirm and not confirm(
+            f"Delete user '{vault.user.username}' and all their containers?"):
+        print("Operation canceled.")
+        return False
+    vault.delete_user()
+    print("User deleted successfully.")
+    delete_credentials()
+    return True
+
+def register_user(vault: PyCryptoVault, username):
+    is_name_valid, is_username_valid = vault.is_username_valid(
+        username, is_a_new_user=True)
+    
+    if not is_name_valid:
+        print("Invalid username. It contains invalid characters."\
+              "\nValid characters are:", AuthSystem.USERNAME_VALID_CHARS)
+        return
+    if not is_username_valid:
+        print("Username already exists.")
+        return
+    
+    password = getpass("Password: ")
+    is_password_valid = vault.is_password_valid(password, username)
+    if not is_password_valid:
+        print("Invalid password. Password requirements")
+        for tip in AuthSystem.PASSWORD_TIP_CONTAINS:
+            print(f"- {tip}")
+        return
+
+    password_confirm = getpass("Confirm Password: ")
+    if password != password_confirm:
+        print("Passwords do not match.")
+        return
+
+    try:
+        vault.register(username, password)
+    except Exception as e:
+        print("Error:", e)
+        print("Registration failed.")
+        return
+
+    print(f"User {username} registered successfully.")
+    return
+
+def run_pycryptovault(args):
+    logging.basicConfig(
+        level=logging.INFO,
+        format='[{levelname}] {message}',
+        style='{',
+        datefmt='%Y-%m-%d %H:%M:%S'
+    )
+        
+    vault = PyCryptoVault()
+    logging.debug("PyCryptoVault initialized")
+    logging.debug("Command line arguments: %s", args)
+
+    # On a new computer there is no user to login with yet
+    if (args.command == "load-backup-from-google-drive"
+            and not vault.has_local_data()):
+        restore_backup(vault)
+        return
+
+    if not args.user:
+        username = input("Username: ")
+    else:
+        username = args.user
+
+    if args.command == "register":
+        register_user(vault, username)
+        return
+
+    password = getpass("Password: ")
+    try:
+        vault.login(username, password)
+    except AuthException as e:
+        logging.debug("Login failed: %s", e)
+        print("Login failed:", e)
+        print("- Please check your username and password.")
+        print("- If you are a new user, please register first.")
+        return
+    except FileCorruptedException as e:
+        # vault.user is only set once the password has been verified
+        if args.command == "delete-user" and vault.user:
+            print("Warning:", e)
+            try:
+                delete_user(vault, skip_confirm=args.yes)
+            except SessionTimeout as timeout:
+                print("Error:", timeout)
+        else:
+            print("Error:", e)
+        return
+
+    try:
+        execute_command(args, vault)
+    except USER_ERRORS + (SessionTimeout,) as e:
+        print("Error:", e)
+
+def start_terminal_ui():
+    vault = PyCryptoVault()
+    menu_start(vault)
+
+def menu_start(vault: PyCryptoVault):
+    failed_attempts = 0
+
+    while True:
+        print("\n--- PyCryptoVault Start Menu ---")
+        print("1. Login")
+        print("2. Register")
+        print("3. Exit")
+        choice = input("Select an option: ")
+
+        if choice == "1":
+            username = input("Username: ")
+            password = getpass("Password: ")
+            try:
+                vault.login(username, password)
+            except AuthException as e:
+                print("Login failed:", e)
+                failed_attempts += 1
+                if failed_attempts >= MAX_LOGIN_ATTEMPTS:
+                    print("Too many failed attempts. Closing PyCryptoVault.")
+                    return
+                continue
+            except FileCorruptedException as e:
+                print("Login failed:", e)
+                vault.logout()
+                continue
+        elif choice == "2":
+            username = input("Username: ")
+            password = getpass("Password: ")
+            try:
+                vault.register(username, password)
+            except AuthException as e:
+                print("Registration failed:", e)
+                continue
+        elif choice == "3":
+            print("Goodbye!")
+            return
+        else:
+            print("\nInvalid option. Try again.")
+            continue
+
+        failed_attempts = 0
+        menu_user(vault)
+
+def menu_user(vault: PyCryptoVault):
+    try:
+        while True:
+            print("\n--- User Menu ---")
+            print("1. List containers")
+            print("2. Create a new container")
+            print("3. View, edit or delete secrets")
+            print("4. Add a secret to a container")
+            print("5. Delete a container")
+            print("6. Link Google Drive account")
+            print("7. Backup to Google Drive")
+            print("8. Load backup from Google Drive")
+            print("9. Delete user")
+            print("10. Logout")
+            print("11. Logout and exit")
+
+            option = session_input("Select an option: ")
+            try:
+                if not run_menu_option(option, vault):
+                    return
+            except USER_ERRORS as e:
+                print("Error:", e)
+    except SessionTimeout as e:
+        print(f"\n{e} You must login again.")
+    finally:
+        vault.logout()
+        delete_credentials()
+
+def run_menu_option(option, vault: PyCryptoVault):
+    """Runs an option of the user menu.
+
+    Returns:
+        bool: False if the session has ended, True otherwise.
+    """
+    if option == "1":
+        print("Containers:")
+        for container in vault.list_containers():
+            print("-", container)
+    elif option == "2":
+        container = vault.create_container(session_input("Enter container name: "))
+        print(f"Container '{container.name}' created successfully.")
+    elif option == "3":
+        show_container(vault, session_input("Enter container ID or name: "))
+    elif option == "4":
+        add_secret(vault, session_input("Enter container ID or name: "))
+    elif option == "5":
+        delete_container(vault, session_input("Enter container ID or name: "))
+    elif option == "6":
+        run_drive_action(vault.link_google_drive, "Google Drive account linked successfully.")
+    elif option == "7":
+        run_drive_action(vault.backup_to_google_drive, "Backup to Google Drive completed successfully.")
+    elif option == "8":
+        return not restore_backup(vault)
+    elif option == "9":
+        return not delete_user(vault)
+    elif option == "10":
+        print("Logged out successfully.")
+        return False
+    elif option == "11":
+        print("Logged out successfully. Goodbye!")
+        sys.exit()      # menu_user closes the session before leaving
+    else:
+        print("\nInvalid option, try again.")
+    return True
+
+def main():
+    args = parse_args()
+
+    try:
+        if args.command:
+            run_pycryptovault(args)
+        else:
+            start_terminal_ui()
+    except (KeyboardInterrupt, EOFError):
+        print("\nInterrupted. Exiting safely.")
+        delete_credentials()
+    except Exception:
+        delete_credentials()
+        raise
+
+if __name__ == "__main__":
+    main()

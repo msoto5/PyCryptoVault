@@ -1,0 +1,91 @@
+# User manual
+
+Install PyCryptoVault as explained in the [README](../README.md#installation), activate the virtual environment and go to the `src` folder. PyCryptoVault can be used in two ways:
+
+```bash
+python pycryptovault.py                       # Interactive menu
+python pycryptovault.py -u alice <command>    # A single command
+```
+
+If `-u` is not given, commands ask for the username. All of them ask for the password, which is not shown while typing.
+
+## Commands
+
+| Command | Menu option | Description |
+| --- | --- | --- |
+| `register` | Register | Create a user |
+| `search-container [search]` | 1 | List all the containers, or find one |
+| `create-container <name>` | 2 | Create a container |
+| `show-container <search> [--print]` | 3 | View, edit and delete its secrets |
+| `add-secret <search>` | 4 | Add a secret |
+| `delete-container <search> [--yes]` | 5 | Delete a container and its secrets |
+| `link-google-drive` | 6 | Give access to Google Drive |
+| `backup-to-google-drive` | 7 | Upload a backup |
+| `load-backup-from-google-drive` | 8 | Restore the backup |
+| `delete-user [--yes]` | 9 | Delete the user and all their containers |
+
+`<search>` is the name or the ID of a container. `--yes` skips the confirmation, for use in scripts.
+
+## Users and sessions
+
+- The username can contain letters, numbers, `_` and `-`, and cannot start with a number.
+- The password needs at least 10 characters, with a lowercase letter, an uppercase letter, a digit and a special character. It cannot contain the username.
+- **The password cannot be recovered.** If you forget it, the secrets are lost.
+- In the menu, the session closes after 5 minutes without activity. The program closes after 3 failed logins.
+- To leave, use **Logout** to return to the start menu, or **Logout and exit**. `Ctrl+C` also exits safely.
+
+## Containers and secrets
+
+If you create a container with a name that already exists, PyCryptoVault adds `_2` to the new one.
+
+`add-secret` opens a screen to write the name and the content of the secret. Press Enter to continue, `Esc` to cancel or `Ctrl+U` to clear the line.
+
+`show-container` opens a screen with the secrets, with their content hidden:
+
+| Key | Action |
+| --- | --- |
+| Up / Down | Select a secret |
+| Enter or Space | Show or hide its content |
+| `e` | Edit it |
+| `d` | Delete it, after confirming |
+| Page Up / Page Down | Scroll |
+| `q` or `Esc` | Exit and wipe the screen |
+
+This way the secrets do not stay in the terminal history. `show-container <search> --print` writes them as plain text instead.
+
+## Google Drive
+
+### Setup
+
+PyCryptoVault works without Google Drive. To use the backup you need your own Google OAuth client:
+
+1. Create a project in the [Google Cloud Console](https://console.cloud.google.com/) and enable the **Google Drive API**.
+2. Configure the OAuth consent screen as **External** and add your Google account as a **test user**.
+3. Create an OAuth client of type **Desktop app** and download its JSON file.
+4. Save it as `src/client_secrets.json`. See `src/client_secrets.example.json` for the expected format.
+
+Never commit `client_secrets.json` or `credentials.json`. Both are listed in `.gitignore`.
+
+### Linking the account
+
+The first time, PyCryptoVault opens the browser to ask for access. It only asks for the `drive.file` permission, so it can only see the files it has created, never the rest of your Drive. While the OAuth app is in testing mode, Google asks you to log in again every 7 days.
+
+The access is saved in `src/credentials.json`. The menu deletes it when you log out. After using commands it stays there, so delete the file if you do not want to keep it.
+
+### Backup and restore
+
+The backup is a single file called `pycryptovault-backup.zip`, with the encrypted data of **all** the users of the computer. Each backup replaces the previous one.
+
+If the local data is different, PyCryptoVault asks before replacing the data of **all** the local users. After restoring you must log in again, with the password you had when the backup was made.
+
+On a new computer, use the `load-backup-from-google-drive` command: if there is no local data, it does not ask for a PyCryptoVault user.
+
+## Demo
+
+The [demo script](../testing_ground/demo.sh) goes through the main features, waiting for you between steps. It needs `expect` (`sudo apt install expect` on Debian and Ubuntu). From the project folder:
+
+```bash
+./testing_ground/demo.sh
+```
+
+It works on a temporary copy, so it does not touch your data. Google Drive is not included.

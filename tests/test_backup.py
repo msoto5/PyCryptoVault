@@ -1,0 +1,344 @@
+import io
+import json
+import os
+import re
+import socket
+import stat
+import threading
+import urllib.request
+import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import httplib2
+import pytest
+from googleapiclient.discovery import build
+
+import backup
+import pycryptovault
+from backup import BackupError, BackupManager, DriveNotConfiguredError
+from vault_app import PyCryptoVault
+
+USER = "test_user"
+PASSWORD = "Contrasena-1234!"
+
+
+class FakeDrive:
+    """Drive in memory. It only replaces the network: the Google client is real."""
+
+    def __init__(self):
+        self.files = {}
+        self.fail_with = None
+        self.pending = None
+
+    def request(self, uri, method="GET", body=None, headers=None, **kwargs):
+        if isinstance(self.fail_with, Exception):
+            raise self.fail_with
+        if self.fail_with:
+            error = {"error": {"code": self.fail_with, "message": "motivo"}}
+            return self.reply(error, status=self.fail_with)
+
+        url = urlparse(uri)
+        query = parse_qs(url.query)
+        file_id = re.sub(r"^(/upload)?/drive/v3/files/?", "", url.path)
+        if url.path == "/session":
+            self.files[self.pending] = body if isinstance(body, bytes) else body.read()
+            return self.reply({"id": self.pending})
+        if url.path.startswith("/upload"):
+            if not file_id:
+                assert json.loads(body) == {"name": BackupManager.BACKUP_NAME}
+                file_id = f"id-{len(self.files) + 1}"
+            self.pending = file_id
+            return self.reply({}, location="https://www.googleapis.com/session")
+        if query.get("alt") == ["media"]:
+            return httplib2.Response({"status": 200}), self.files[file_id]
+        assert BackupManager.BACKUP_NAME in query["q"][0]
+        return self.reply({"files": [
+            {"id": i, "modifiedTime": "2026-01-01T00:00:00Z"} for i in self.files]})
+
+    @staticmethod
+    def reply(data, status=200, **headers):
+        response = httplib2.Response(
+            {"status": status, "content-type": "application/json", **headers})
+        return response, json.dumps(data).encode()
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Any attempt to use the Internet makes the test fail."""
+    resolve = socket.getaddrinfo
+
+    def only_local(host, *args, **kwargs):
+        assert host in ("localhost", "127.0.0.1", "::1"), f"Connection to {host}"
+        return resolve(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", only_local)
+
+
+@pytest.fixture(autouse=True)
+def google_files(tmp_path, monkeypatch):
+    """Tests never use the Google files of whoever runs them."""
+    monkeypatch.setattr(backup, "CLIENT_SECRETS_PATH", str(tmp_path / "client.json"))
+    monkeypatch.setattr(backup, "CREDENTIALS_PATH", str(tmp_path / "credentials.json"))
+    monkeypatch.setattr(pycryptovault, "CREDENTIALS_PATH", str(tmp_path / "credentials.json"))
+    return tmp_path
+
+
+@pytest.fixture
+def drive(monkeypatch):
+    fake = FakeDrive()
+
+    def link(self):
+        self.drive = build("drive", "v3", http=fake, cache_discovery=False)
+
+    monkeypatch.setattr(BackupManager, "link_account", link)
+    return fake
+
+
+@pytest.fixture
+def vault(vaults_dir):
+    vault = PyCryptoVault()
+    vault.register(USER, PASSWORD)
+    vault.create_container("correo")
+    vault.add_secret_search("correo", "clave", "valor")
+    return vault
+
+
+def no_confirm(date):
+    raise AssertionError("It should not ask")
+
+
+def snapshot(folder):
+    return {str(p.relative_to(folder)): p.read_bytes()
+            for p in folder.rglob("*") if p.is_file()}
+
+
+def make_zip(names):
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as zip_file:
+        for name in names:
+            zip_file.writestr(name, b"datos")
+    return content.getvalue()
+
+
+def test_backup_and_restore_on_a_new_computer(vault, drive, vaults_dir):
+    vault.backup_to_google_drive()
+    os.rename(vaults_dir, vaults_dir.parent / "perdida")
+
+    new = PyCryptoVault()
+    assert not new.has_local_data()
+    assert new.load_backup_from_google_drive(no_confirm) == "restored"
+    new.login(USER, PASSWORD)
+    secret, = new.show_container_search("correo")
+    assert (secret.name, secret.data) == ("clave", "valor")
+    for path in [vaults_dir, *vaults_dir.rglob("*")]:
+        expected = 0o700 if path.is_dir() else 0o600
+        assert stat.S_IMODE(path.stat().st_mode) == expected
+    assert not list(vaults_dir.parent.glob(".restore-*"))
+
+
+def test_second_backup_updates_the_same_file(vault, drive, vaults_dir):
+    vault.backup_to_google_drive()
+    (vaults_dir / USER / ".tmp-resto").write_bytes(b"a medias")
+    vault.delete_container_search("correo")
+    vault.backup_to_google_drive()
+    assert len(drive.files) == 1
+    content, = drive.files.values()
+    names = zipfile.ZipFile(io.BytesIO(content)).namelist()
+    # Neither the deleted container nor temporary files are in the backup
+    assert sorted(names) == sorted(
+        [f"{USER}/{n}" for n in ("key", "main")]
+        + [f"{USER}/.keys/{USER}_{n}" for n in ("salt", "private_key", "public_key")])
+
+
+def test_restore_asks_only_when_data_is_different(vault, drive, vaults_dir):
+    vault.backup_to_google_drive()
+    assert vault.load_backup_from_google_drive(no_confirm) == "unchanged"
+
+    vault.create_container("nuevo")
+    before = snapshot(vaults_dir)
+    assert vault.load_backup_from_google_drive(lambda date: False) == "canceled"
+    assert snapshot(vaults_dir) == before
+    assert vault.user
+
+    assert vault.load_backup_from_google_drive(lambda date: True) == "restored"
+    assert vault.user is None     # The keys in memory may not be valid
+    vault.login(USER, PASSWORD)
+    assert [c.name for c in vault.list_containers()] == ["correo"]
+
+
+@pytest.mark.parametrize("content", [
+    make_zip([f"{USER}/main", "../fuera"]),
+    make_zip([f"{USER}/../../fuera"]),
+    make_zip(["/tmp/fuera"]),
+    make_zip([f"{USER}/..\\fuera"]),
+    make_zip([f"{USER}/otra/main"]),
+    make_zip(["suelto"]),
+    make_zip([]),
+    make_zip([f"{USER}/.keys", f"{USER}/.keys/salt"]),
+    b"esto no es un zip",
+])
+def test_invalid_backup_keeps_local_data(vault, drive, vaults_dir, content):
+    drive.files["id"] = content
+    before = snapshot(vaults_dir.parent)
+    with pytest.raises(BackupError):
+        vault.load_backup_from_google_drive(lambda date: True)
+    assert snapshot(vaults_dir.parent) == before
+
+
+def test_failed_swap_recovers_local_data(vault, drive, vaults_dir, monkeypatch):
+    vault.backup_to_google_drive()
+    vault.create_container("nuevo")
+    before = snapshot(vaults_dir.parent)
+    rename = os.rename
+
+    def fail(source, target):
+        if source.endswith("new"):
+            raise OSError("disco lleno")
+        rename(source, target)
+
+    monkeypatch.setattr(backup.os, "rename", fail)
+    with pytest.raises(BackupError, match="disco lleno"):
+        vault.load_backup_from_google_drive(lambda date: True)
+    assert snapshot(vaults_dir.parent) == before
+
+
+def test_errors_never_announce_success(vault, drive, monkeypatch, capsys):
+    monkeypatch.setattr("time.sleep", lambda s: None)   # Retries of the client
+    for error, text in [(403, "motivo"), (500, "500"),
+                        (httplib2.ServerNotFoundError("sin red"), "sin red")]:
+        drive.fail_with = error
+        for option in ("7", "8"):
+            assert pycryptovault.run_menu_option(option, vault)
+            output = capsys.readouterr().out
+            assert output.startswith("Error:") and text in output
+            assert "success" not in output
+
+    drive.fail_with = None
+    assert pycryptovault.run_menu_option("8", vault)
+    assert "No backup found" in capsys.readouterr().out
+
+
+def test_restoring_from_the_menu_ends_the_session(vault, drive, monkeypatch, capsys):
+    vault.backup_to_google_drive()
+    vault.create_container("nuevo")
+    answers = ["8", "y"]
+    monkeypatch.setattr("builtins.input", lambda prompt: answers.pop(0))
+    pycryptovault.menu_user(vault)
+    assert vault.user is None
+    assert "login again" in capsys.readouterr().out
+
+
+def test_cli_restores_without_login_only_if_there_is_no_data(
+        vault, drive, vaults_dir, monkeypatch, capsys):
+    vault.backup_to_google_drive()
+    prompts = []
+
+    def ask(prompt):
+        prompts.append(prompt)
+        return "incorrecta"
+
+    monkeypatch.setattr("sys.argv", ["pycryptovault.py", "-u", USER,
+                                     "load-backup-from-google-drive"])
+    monkeypatch.setattr(pycryptovault, "getpass", ask)
+    pycryptovault.main()
+    assert prompts and "Login failed" in capsys.readouterr().out
+
+    os.rename(vaults_dir, vaults_dir.parent / "perdida")
+    prompts.clear()
+    pycryptovault.main()
+    assert not prompts and "restored" in capsys.readouterr().out
+
+
+### Login: uses the real library with a local server
+
+@pytest.fixture
+def google(google_files, monkeypatch):
+    """A server that acts as Google and a browser that accepts the access."""
+    state = {"tokens": [], "answer": "code=codigo", "revoked": False, "opened": []}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+            state["tokens"].append(body)
+            revoked = state["revoked"] and body["grant_type"] == ["refresh_token"]
+            data = {"error": "invalid_grant"} if revoked else {
+                "access_token": "acceso", "refresh_token": "renovar",
+                "expires_in": 3600, "token_type": "Bearer",
+                "scope": backup.SCOPES[0]}
+            self.send_response(400 if revoked else 200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(data).encode())
+
+        def log_message(self, *args): pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    class Browser:
+        def open(self, url, **kwargs):
+            query = parse_qs(urlparse(url).query)
+            state["opened"].append(query)
+            answer = (f"{query['redirect_uri'][0]}?state={query['state'][0]}"
+                      f"&{state['answer']}")
+            if state["answer"]:
+                threading.Thread(target=lambda: urllib.request.urlopen(answer).read(),
+                                 daemon=True).start()
+
+    # When refreshing, the library ignores the "token_uri" of the client
+    monkeypatch.setattr("google.oauth2.credentials._GOOGLE_OAUTH2_TOKEN_ENDPOINT",
+                        f"http://127.0.0.1:{server.server_port}/token")
+    monkeypatch.setenv("OAUTHLIB_INSECURE_TRANSPORT", "1")
+    monkeypatch.setattr("webbrowser.get", lambda using=None: Browser())
+    (google_files / "client.json").write_text(json.dumps({"installed": {
+        "client_id": "id-de-prueba", "client_secret": "valor-de-prueba",
+        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+        "token_uri": f"http://127.0.0.1:{server.server_port}/token",
+        "redirect_uris": ["http://localhost"]}}))
+    yield state
+    server.shutdown()
+    server.server_close()
+
+
+def test_login_is_saved_and_reused(google, google_files, tmp_path):
+    credentials = google_files / "credentials.json"
+    credentials.write_text("formato antiguo")
+    credentials.chmod(0o644)
+
+    manager = BackupManager(str(tmp_path / "vaults"))
+    manager.link_account()
+    assert manager.drive
+    assert stat.S_IMODE(credentials.stat().st_mode) == 0o600
+    request, = google["opened"]
+    assert request["scope"] == ["https://www.googleapis.com/auth/drive.file"]
+    assert request["code_challenge_method"] == ["S256"]
+
+    BackupManager(str(tmp_path / "vaults")).link_account()
+    assert len(google["opened"]) == 1   # The browser is not opened again
+    assert google["tokens"][-1]["grant_type"] == ["refresh_token"]
+
+    google["revoked"] = True            # Access revoked or expired
+    BackupManager(str(tmp_path / "vaults")).link_account()
+    assert len(google["opened"]) == 2
+
+
+@pytest.mark.parametrize("answer, message", [
+    ("error=access_denied", "access_denied"), ("", "in time")])
+def test_rejected_or_abandoned_login(google, google_files, monkeypatch, answer, message):
+    monkeypatch.setattr(backup, "LOGIN_TIMEOUT", 1)
+    google["answer"] = answer
+    with pytest.raises(BackupError, match=message):
+        BackupManager("").link_account()
+    assert not (google_files / "credentials.json").exists()
+
+
+def test_client_secrets_problems_are_explained(google_files, vaults_dir, capsys):
+    pycryptovault.run_drive_action(PyCryptoVault().backup_to_google_drive, "completado")
+    output = capsys.readouterr().out
+    assert "Google Drive Setup" in output
+    assert "completado" not in output
+
+    (google_files / "client.json").write_text("{}")
+    with pytest.raises(DriveNotConfiguredError):
+        BackupManager("").link_account()

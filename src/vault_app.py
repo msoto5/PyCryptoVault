@@ -1,0 +1,659 @@
+
+import re
+import os, shutil
+import json
+import logging
+import tempfile
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import serialization
+
+from cipher import CryptoManager
+from backup import BackupManager
+from models import Secret, ContainerInfo, ContainerManager, SecretNotFoundError
+
+class FileCorruptedException(Exception):
+    """Exception raised for errors when a file is corrupted.
+
+    Attributes:
+        message (str): Explanation of the error.
+    """
+    def __init__(self, message="File corrupted"):
+        self.message = message
+        super().__init__(self.message)
+
+class VaultFileManager:
+    """Manages file operations for PyCryptoVault.
+
+    Attributes:
+        PROJECT_ROOT (str): The root directory of the project.
+        DATA_PATH (str): The path to the PyCryptoVault directory.
+    """
+    # Determine the project's root directory
+    PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+    DATA_PATH = os.path.join(PROJECT_ROOT, ".pycryptovault/vaults")
+
+
+    @staticmethod
+    def _write_file(path: str, data: bytes):
+        """Replaces a file atomically. Only the owner can read it.
+
+        If the program stops halfway, the previous file is kept intact.
+        """
+        # mkstemp creates the file with permissions 0600
+        fd, temp_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp_path, path)
+        except BaseException:
+            os.remove(temp_path)
+            raise
+
+    @staticmethod
+    def _context(kind: str, identifier: str) -> bytes:
+        """Binds an encrypted file to its type and owner, so that files
+        cannot be swapped with each other."""
+        return f"pycryptovault:v1:{kind}:{identifier}".encode('utf-8')
+
+    @staticmethod
+    def _decrypt(path: str, key: bytes, data: bytes, context: bytes) -> bytes:
+        try:
+            return CryptoManager.symmetric_decrypt(key, data, context)
+        except InvalidTag:
+            raise FileCorruptedException(
+                f"{path} has been modified, is damaged or was created with an "
+                "incompatible version") from None
+
+    @classmethod
+    def encrypt_main_data(cls, username, sym_key, c_manager: ContainerManager):
+        return CryptoManager.symmetric_encrypt(
+            sym_key, json.dumps(c_manager.to_dict()).encode('utf-8'),
+            cls._context("main", username))
+
+    @classmethod
+    def encrypt_key(cls, username, private_key, sym_key: bytes) -> bytes:
+        """Encrypts the user's symmetric key and signs the result.
+
+        Anyone can encrypt with the public key. The signature proves that
+        the key was written by the owner of the private key.
+        """
+        encrypted = CryptoManager.rsa_encrypt(private_key.public_key(), sym_key)
+        signature = CryptoManager.sign(
+            private_key, cls._context("key", username) + encrypted)
+        return signature + encrypted
+
+    @classmethod
+    def get_user_dir(cls, username: str) -> str:
+        user_dir = os.path.join(os.path.expanduser(cls.DATA_PATH), username)
+        return user_dir
+    
+    @classmethod
+    def get_filepaths(cls, username, check=False):
+        user_dir = cls.get_user_dir(username)
+        keys_dir = os.path.join(user_dir, ".keys")
+
+        salt_file = os.path.join(keys_dir, f"{username}_salt")
+        private_key_file = os.path.join(keys_dir, f"{username}_private_key")
+        public_key_file = os.path.join(keys_dir, f"{username}_public_key")
+
+        key_file = os.path.join(user_dir, f"key")
+        main_file = os.path.join(user_dir, f"main")
+
+        ret = {
+            'user_dir': user_dir,
+            'keys_dir': keys_dir,
+            'salt': salt_file,
+            'private_key': private_key_file,
+            'public_key': public_key_file,
+            'key': key_file,
+            'main': main_file
+        }
+        
+        if check:
+            for f in ret.values():
+                if not os.path.exists(f):
+                    raise FileNotFoundError(f"Missing file: {f}")
+        return ret
+    
+    @classmethod
+    def get_container_filepath(cls, username, container: ContainerInfo):
+        files = cls.get_filepaths(username)
+        user_dir = files['user_dir']
+        # The name is chosen by the user, so it must not be part of the path
+        return os.path.join(user_dir, container.id)
+
+    @classmethod
+    def init_user_dir(cls, username, salt, pem_private_key,
+                      pem_public_key, c_manager_enc, keys_enc):
+        files = cls.get_filepaths(username)
+        user_dir = files['user_dir']
+        keys_dir = files['keys_dir']
+        salt_file = files['salt']
+        private_key_file = files['private_key']
+        public_key_file = files['public_key']
+        key_file = files['key']
+        main_file = files['main']
+
+        os.makedirs(cls.DATA_PATH, mode=0o700, exist_ok=True)
+        os.makedirs(user_dir, mode=0o700, exist_ok=True)
+        logging.debug("User directory created: %s", user_dir)
+
+        os.makedirs(keys_dir, mode=0o700, exist_ok=True)
+        logging.debug("Keys directory created: %s", keys_dir)
+
+        cls._write_file(salt_file, salt)
+        logging.debug("Salt saved in %s", salt_file)
+
+        cls._write_file(private_key_file, pem_private_key)
+        logging.debug("Private key saved in %s", private_key_file)
+
+        cls._write_file(public_key_file, pem_public_key)
+        logging.debug("Public key saved in %s", public_key_file)
+
+        cls._write_file(key_file, keys_enc)
+        logging.debug("Keys saved in %s", key_file)
+
+        cls._write_file(main_file, c_manager_enc)
+        logging.debug("Main file saved in %s", main_file)
+
+    @classmethod
+    def read_salt(cls, username):
+        files = cls.get_filepaths(username)
+        salt_file = files['salt']
+        
+        try:
+            with open(salt_file, 'rb') as f:
+                salt = f.read()
+        except FileNotFoundError as e:
+            raise FileNotFoundError(f"Salt file not found: {salt_file}")
+
+        return salt
+    
+    @classmethod
+    def read_private_key(cls, username, password_key):
+        files = cls.get_filepaths(username)
+        private_key_file = files['private_key']
+
+        with open(private_key_file, 'rb') as pem_file:
+            private_key = serialization.load_pem_private_key(
+                pem_file.read(), password=password_key)
+            
+        return private_key
+
+    @classmethod
+    def read_key_file(cls, username, private_key):
+        files = cls.get_filepaths(username)
+        key_file = files['key']
+
+        with open(key_file, 'rb') as f:
+            data = f.read()
+
+        signature_length = private_key.key_size // 8
+        signature = data[:signature_length]
+        encrypted = data[signature_length:]
+        if not CryptoManager.verify_signature(
+                private_key.public_key(),
+                cls._context("key", username) + encrypted, signature):
+            raise FileCorruptedException(
+                f"{key_file} has been modified, is damaged or was created with "
+                "an incompatible version")
+
+        return CryptoManager.rsa_decrypt(private_key, encrypted)
+    
+    @classmethod
+    def read_main_file(cls, username, sym_key):
+        logging.debug("Reading main file for user: %s", username)
+        files = cls.get_filepaths(username)
+        main_file = files['main']
+
+        try:
+            with open(main_file, 'rb') as f:
+                main_enc = f.read()
+        except FileNotFoundError as e:
+            raise FileNotFoundError(f"Main file not found: {main_file}")
+        except Exception as e:
+            raise FileCorruptedException(f"Error reading main file: {main_file}")
+
+        main_data = cls._decrypt(
+            main_file, sym_key, main_enc, cls._context("main", username))
+        main_data = json.loads(main_data)
+
+        c_manager = ContainerManager.from_dict(main_data)
+
+        # Check if all files are still there
+        user_files = os.listdir(files['user_dir'])
+        valid = all(container.id in user_files
+                     for container in c_manager.containers.values())
+        if not valid:
+            logging.warning("Some containers are missing in %s", main_file)
+        logging.debug("Main file read successfully: %s", main_file)
+        return c_manager
+
+    @classmethod
+    def read_container(cls, username, container_info: ContainerInfo):
+        path = cls.get_container_filepath(username, container_info)
+        if not os.path.exists(path):
+            raise FileCorruptedException(f"Container file is missing: {path}")
+        
+        with open(path, 'rb') as f:
+            container_encrypted = f.read()
+        
+        container_decrypted = cls._decrypt(
+            path, container_info.key, container_encrypted,
+            cls._context("container", container_info.id)
+        ).decode('utf-8')
+        container_json = json.loads(container_decrypted)
+
+        if (container_info.id != container_json['id']
+            or container_info.name != container_json['name']):
+            raise FileCorruptedException(f"Error reading Container {path}")
+        
+        secrets = [Secret.from_dict(s) for s in container_json['secrets']]
+        return secrets
+    
+    @classmethod
+    def update_main_file(cls, username, sym_key, c_manager: ContainerManager):
+        path = cls.get_filepaths(username)['main']
+
+        c_manager_encrypted = cls.encrypt_main_data(
+            username, sym_key, c_manager)
+
+        # Warning: Overwrites file
+        cls._write_file(path, c_manager_encrypted)
+
+    ### CONTAINER ONLY METHODS
+    @classmethod
+    def save_container(cls, username, container_info: ContainerInfo, 
+                       secrets: list[Secret]):
+        path = cls.get_container_filepath(username, container_info)
+
+        # print("Secrets", secrets)
+        # for secret in secrets:
+        #     print("Secret type=", type(secret))
+        file_data = {
+            "id": container_info.id,
+            "name": container_info.name,
+            "secrets": [secret.to_dict() for secret in secrets]
+        }
+        file_json = json.dumps(file_data).encode('utf-8')
+        file_data_encrypted = CryptoManager.symmetric_encrypt(
+            container_info.key, file_json,
+            cls._context("container", container_info.id)
+        )
+
+        # Warning: Overwrites file
+        cls._write_file(path, file_data_encrypted)
+    
+    @classmethod
+    def add_new_container(cls, username, container: ContainerInfo):
+        path = cls.get_container_filepath(username, container)
+        if os.path.exists(path):
+            raise ValueError("Container already exists")
+        cls.save_container(username, container, [])
+    
+    @classmethod
+    def delete_container(cls, username, container_info: ContainerInfo,
+                         raise_error=False):
+        path = cls.get_container_filepath(username, container_info)
+
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            if raise_error:
+                raise FileNotFoundError(f"Container file not found: {path}")
+
+    @classmethod
+    def delete_user(cls, username):
+        files = cls.get_filepaths(username)
+        user_dir = files['user_dir']
+
+        files2delete = [
+            files['salt'],
+            files['private_key'],
+            files['public_key'],
+            files['key'],
+            files['main'],
+        ]
+
+        for f in files2delete:
+            try:
+                os.remove(f)
+            except Exception as e:
+                print(f"Error deleting file {f}: {e}")
+        if os.path.exists(user_dir):
+            try:
+                shutil.rmtree(user_dir)
+            except Exception as e:
+                print(f"Error deleting directory {user_dir}: {e}")
+
+class User:
+    """User information of the PyCryptoVault file.
+
+    Attributes:
+        username (str): The username.
+        key (bytes): The symmetric key.
+        private_key: The private key.
+    """
+
+    def __init__(self, username, key, private_key):
+        self.username = username
+        self.key = key
+        self.private_key = private_key
+        #self.path = path
+
+class AuthException(Exception):
+    """Exception raised for errors in the authentication process.
+
+    Attributes:
+        message -- explanation of the error
+    """
+
+    def __init__(self, message="Authentication error occurred"):
+        self.message = message
+        super().__init__(self.message)
+
+class AuthSystem:
+    """Manages the user authentication system.
+
+    Attributes:
+        USERNAME_VALID_CHARS (str): Regular expression for valid username characters.
+        USERNAME_TIP_CONTAINS (list): Tips for valid usernames.
+        PASSWORD_MIN_LENGTH (int): Minimum length for passwords.
+        SPECIAL_CHARS (str): Regular expression for special characters in passwords.
+        PASSWORD_TIP_CONTAINS (list): Tips for valid passwords.
+    """
+    USERNAME_VALID_CHARS = r"^[a-zA-Z0-9_-]+$"
+
+    @classmethod
+    def register(cls, username: str, password: str) -> User:
+        logging.debug("AuthSystem registering user: %s", username)
+        # Check valid data
+        if not cls.validate_username(username):
+            logging.debug("Invalid username: %s", username)
+            raise AuthException("Invalid username")
+        if cls.user_exists(username):
+            logging.debug("User already exists: %s", username)
+            raise AuthException("User already exists")
+        if not cls.validate_password(password, username):
+            logging.debug("Invalid password")
+            raise AuthException("Password is too weak. ")
+        
+        # Initialize data
+        salt = CryptoManager.generate_salt()
+        password_key = CryptoManager.derive_key(password, salt)
+        private_key, public_key = CryptoManager.generate_key_rsa()
+
+        pem_private_key = private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.BestAvailableEncryption(
+                password_key)
+        )
+        pem_public_key = public_key.public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+
+        c_manager = ContainerManager()
+        sym_key = CryptoManager.generate_key_symmetric()
+        c_manager_encrypted = VaultFileManager.encrypt_main_data(
+            username, sym_key, c_manager)
+        keys_encrypted = VaultFileManager.encrypt_key(username, private_key, sym_key)
+
+        VaultFileManager.init_user_dir(username=username,
+                                    salt=salt,
+                                    pem_private_key=pem_private_key,
+                                    pem_public_key=pem_public_key,
+                                    c_manager_enc=c_manager_encrypted,
+                                    keys_enc=keys_encrypted)
+
+        return User(username, sym_key, private_key), c_manager
+        
+    @classmethod
+    def login(cls, username: str, password: str) -> User:
+        # Check valid data
+        if not cls.validate_username(username):
+            raise AuthException("Invalid username, or corrupted directory")
+        if not cls.user_exists(username):
+            raise AuthException("User does not exist")
+        
+        salt = VaultFileManager.read_salt(username)
+        try:
+            password_key = CryptoManager.derive_key(password, salt)
+            private_key = VaultFileManager.read_private_key(username, password_key)
+        except FileNotFoundError as e:
+            raise e
+        except Exception:
+            raise AuthException("Password is incorrect")
+        
+        sym_key = VaultFileManager.read_key_file(username, private_key)
+        return User(username, sym_key, private_key)
+
+    USERNAME_VALID_CHARS = r'^(?![0-9])[\w-]+$'
+    USERNAME_TIP_CONTAINS = [
+        "Username can only contain alphanumeric characters, '_', and '-",
+        "Username cannot start with a number",
+    ]
+    @classmethod
+    def validate_username(cls, username: str) -> bool:
+        return bool(re.match(cls.USERNAME_VALID_CHARS, username))
+
+    PASSWORD_MIN_LENGTH = 10
+    SPECIAL_CHARS = r'[!@#$%^&*()_+[\]{};:\'",.<>?/`~]'
+    PASSWORD_TIP_CONTAINS = [
+        f"Password minimun length is {PASSWORD_MIN_LENGTH} charachters",
+        f"Password must contain at least 1 lowercase letter, 1 uppercase letter"\
+        f", 1 digit, 1 special character ({SPECIAL_CHARS})",
+        f"Password is too similar to username"
+    ]
+    @classmethod
+    def validate_password(cls, password: str, username: str) -> bool:
+        
+        password_criteria = [
+            bool(len(password) >= cls.PASSWORD_MIN_LENGTH),
+            bool(re.search(r'[a-z]', password)),
+            bool(re.search(r'[A-Z]', password)),
+            bool(re.search(r'[0-9]', password)),
+            bool(re.search(cls.SPECIAL_CHARS, password)),
+            bool(username.lower() not in password.lower())
+        ]
+
+        if all(password_criteria):
+            return True
+
+        return False
+    
+    @staticmethod
+    def user_exists(username: str) -> bool:
+        try:
+            VaultFileManager.get_filepaths(username, check=True)
+            return True
+        except FileNotFoundError as e:
+            return False
+        
+class PyCryptoVault:
+
+    def __init__(self):
+        self.user = None
+        self.c_manager = None
+        self.backup_manager = None
+
+    def __load_env(self, force=False):
+        if not self.user:
+            raise AuthException('User must be log in.')
+        if force or not self.c_manager:
+            self.c_manager = VaultFileManager.read_main_file(
+                username=self.user.username,
+                sym_key=self.user.key)
+
+    ### Auth functions
+    def is_username_valid(self, username, is_a_new_user=False):
+        valid_name = AuthSystem.validate_username(username)
+        already_exist = AuthSystem.user_exists(username)
+        if is_a_new_user:
+            # (VALID CHARACTERS?, NOT ALREADY EXIST?=VALID?)
+            return valid_name, not already_exist
+        else:
+            # (VALID CHARACTERS?, ALREADY EXIST?=VALID?)
+            return valid_name, already_exist
+    
+    def is_password_valid(self, password, username):
+        return AuthSystem.validate_password(password, username)
+
+    def register(self, username, password):
+        logging.debug("PyCryptoVault registering user %s", username)
+        self.user, self.c_manager = AuthSystem.register(username, password)
+
+    def login(self, username, password):
+        logging.debug("PyCryptoVault logging in user %s", username)
+        self.user = AuthSystem.login(username, password)
+        self.c_manager = VaultFileManager.read_main_file(
+            username=self.user.username,
+            sym_key=self.user.key
+        )
+
+    def logout(self):
+        """Forgets the user, their keys and the linked Drive account."""
+        self.user = None
+        self.c_manager = None
+        self.backup_manager = None
+
+    ### USER MENU
+    def list_containers(self, search=None):
+        self.__load_env()
+        if search:
+            return self.c_manager.list_container_search(search)
+        return self.c_manager.list_containers()
+
+    def create_container(self, name):
+        self.__load_env()
+
+        key = CryptoManager.generate_key_symmetric()
+        new = ContainerInfo(name=name, key=key)
+        self.c_manager.add_new_container(new)
+        VaultFileManager.add_new_container(self.user.username, container=new)
+        VaultFileManager.update_main_file(
+            username=self.user.username,
+            sym_key=self.user.key,
+            c_manager=self.c_manager
+        )
+        return new
+
+    def show_container(self, id):
+        self.__load_env()
+
+        container_info = self.c_manager.get_container(id)
+        secrets = VaultFileManager.read_container(self.user.username,
+                                               container_info)
+        return secrets
+
+    def show_container_search(self, search):
+        self.__load_env()
+        c_id = self.c_manager.list_container_search(search).id
+        return self.show_container(c_id)
+
+    def add_secret(self, id, secret_name, secret_content):
+        self.__load_env()
+
+        container_info = self.c_manager.get_container(id)
+        secrets = VaultFileManager.read_container(self.user.username,
+                                               container_info)
+        new_secret = Secret(secret_name, secret_content)
+        secrets.append(new_secret)
+
+        VaultFileManager.save_container(self.user.username,
+                                     container_info=container_info,
+                                     secrets=secrets)
+        VaultFileManager.update_main_file(
+            username=self.user.username,
+            sym_key=self.user.key,
+            c_manager=self.c_manager
+        )
+        return container_info
+    
+    def add_secret_search(self, search, secret_name, secret_content):
+        self.__load_env()
+        c_id = self.c_manager.list_container_search(search).id
+        return self.add_secret(c_id, secret_name, secret_content)
+
+    def __replace_secret(self, id, old: Secret, new: list[Secret]):
+        """Replaces a secret with a list of secrets, empty to delete it.
+
+        The secret is searched by its content and not by its position, which
+        could be another secret if the file has changed since it was read.
+        """
+        self.__load_env()
+
+        container_info = self.c_manager.get_container(id)
+        secrets = VaultFileManager.read_container(self.user.username,
+                                               container_info)
+        for i, secret in enumerate(secrets):
+            if secret.to_dict() == old.to_dict():
+                secrets[i:i + 1] = new
+                break
+        else:
+            raise SecretNotFoundError()
+        VaultFileManager.save_container(self.user.username,
+                                     container_info=container_info,
+                                     secrets=secrets)
+
+    def edit_secret(self, id, secret: Secret, new_name, new_content):
+        self.__replace_secret(id, secret, [Secret(new_name, new_content)])
+
+    def delete_secret(self, id, secret: Secret):
+        self.__replace_secret(id, secret, [])
+
+    def delete_container(self, id):
+        self.__load_env()
+
+        c_info = self.c_manager.delete_container(id)
+        VaultFileManager.delete_container(self.user.username, 
+                                       container_info=c_info)
+        VaultFileManager.update_main_file(
+            username=self.user.username,
+            sym_key=self.user.key,
+            c_manager=self.c_manager
+        )
+    
+    def delete_container_search(self, search):
+        self.__load_env()
+        c_id = self.c_manager.list_container_search(search).id
+        return self.delete_container(c_id)
+
+    def delete_user(self):
+        # The data is not read, so that a damaged account can be deleted
+        if not self.user:
+            raise AuthException('User must be log in.')
+
+        VaultFileManager.delete_user(self.user.username)
+        self.logout()
+
+    ### GOOGLE DRIVE
+    def __get_backup_manager(self, linked=True):
+        if not self.backup_manager:
+            self.backup_manager = BackupManager(VaultFileManager.DATA_PATH)
+        if linked and not self.backup_manager.drive:
+            self.backup_manager.link_account()
+        return self.backup_manager
+
+    def has_local_data(self):
+        return self.__get_backup_manager(linked=False).has_local_data()
+
+    def link_google_drive(self):
+        self.__get_backup_manager(linked=False).link_account()
+
+    def backup_to_google_drive(self):
+        self.__get_backup_manager().upload_backup()
+
+    def load_backup_from_google_drive(self, confirm):
+        """Restores the data of all the users. See BackupManager.load_backup.
+
+        The session ends if the data is replaced, because the keys in memory
+        may not be valid for the restored files.
+        """
+        result = self.__get_backup_manager().load_backup(confirm)
+        if result == "restored":
+            self.logout()
+        return result

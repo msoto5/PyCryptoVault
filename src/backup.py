@@ -1,0 +1,282 @@
+import io
+import logging
+import os
+import shutil
+import tempfile
+import webbrowser
+import zipfile
+from contextlib import contextmanager
+
+import httplib2
+from google.auth.exceptions import GoogleAuthError, RefreshError
+from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import InstalledAppFlow, WSGITimeoutError
+from googleapiclient.discovery import build
+from googleapiclient.errors import Error as GoogleApiError, HttpError
+from googleapiclient.http import MediaIoBaseUpload
+from oauthlib.oauth2 import OAuth2Error
+
+_SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+CLIENT_SECRETS_PATH = os.path.join(_SRC_DIR, "client_secrets.json")
+CREDENTIALS_PATH = os.path.join(_SRC_DIR, "credentials.json")
+
+# Only gives access to the files created by this application
+SCOPES = ["https://www.googleapis.com/auth/drive.file"]
+LOGIN_TIMEOUT = 300     # Seconds to accept the access in the browser
+RETRIES = 3
+
+# At INFO level this library prints the authorization code received from Google
+logging.getLogger("google_auth_oauthlib.flow").setLevel(logging.WARNING)
+
+
+class BackupError(Exception):
+    """Raised when a Google Drive operation could not be completed."""
+
+
+class DriveNotConfiguredError(BackupError):
+    """Raised when the Google OAuth client file is missing or not valid."""
+
+
+@contextmanager
+def _explain_errors():
+    """Turns the errors of the Google libraries into BackupError."""
+    try:
+        yield
+    except HttpError as e:
+        raise BackupError(
+            f"Google Drive rejected the request ({e.status_code}): {e.reason}"
+        ) from e
+    except GoogleAuthError as e:
+        raise BackupError(f"Google Drive access failed: {e}") from e
+    except (GoogleApiError, httplib2.HttpLib2Error, OSError) as e:
+        raise BackupError(f"Could not connect to Google Drive: {e}") from e
+
+
+class BackupManager:
+    """Saves and restores the data of all the local users in Google Drive.
+
+    The backup is a single zip file, so an interrupted upload never leaves a
+    half-updated copy. The files inside are already encrypted by PyCryptoVault.
+    """
+    BACKUP_NAME = "pycryptovault-backup.zip"
+
+    def __init__(self, data_dir):
+        """
+        Args:
+            data_dir (str): The directory with one folder for each user.
+        """
+        self.data_dir = data_dir
+        self.drive = None
+
+    ### Google Drive
+    def link_account(self):
+        """Links the Google Drive account, using the browser if needed."""
+        with _explain_errors():
+            credentials = self._load_credentials()
+        if not credentials:
+            credentials = self._login()
+            self._save_credentials(credentials)
+        self.drive = build("drive", "v3", credentials=credentials,
+                           cache_discovery=False)
+
+    @staticmethod
+    def _load_credentials():
+        """Returns the saved credentials, or None if they cannot be used."""
+        try:
+            credentials = Credentials.from_authorized_user_file(
+                CREDENTIALS_PATH, SCOPES)
+            # Always refreshed, to find out now if the access was revoked
+            credentials.refresh(Request())
+            return credentials
+        except (FileNotFoundError, ValueError, RefreshError):
+            return None
+
+    @staticmethod
+    def _login():
+        try:
+            flow = InstalledAppFlow.from_client_secrets_file(
+                CLIENT_SECRETS_PATH, SCOPES)
+        except FileNotFoundError:
+            raise DriveNotConfiguredError(
+                f"Google Drive is not configured: {CLIENT_SECRETS_PATH} not "
+                "found. See 'Google Drive Setup' in docs/user-manual.md."
+            ) from None
+        except ValueError as e:
+            raise DriveNotConfiguredError(
+                f"{CLIENT_SECRETS_PATH} is not a valid OAuth client file: {e}"
+            ) from e
+
+        try:
+            webbrowser.get()
+            has_browser = True
+        except webbrowser.Error:
+            has_browser = False     # The user can still open the printed URL
+
+        try:
+            return flow.run_local_server(
+                port=0, open_browser=has_browser, timeout_seconds=LOGIN_TIMEOUT,
+                success_message="PyCryptoVault has received the answer. "
+                                "You can close this window.")
+        except WSGITimeoutError as e:
+            raise BackupError("Google login was not completed in time.") from e
+        # oauthlib raises a Warning if the granted permissions are different
+        except (OAuth2Error, Warning, GoogleAuthError, OSError) as e:
+            raise BackupError(f"Google login failed: {e}") from e
+
+    @staticmethod
+    def _save_credentials(credentials):
+        try:
+            if os.path.exists(CREDENTIALS_PATH):
+                os.remove(CREDENTIALS_PATH)
+            # Only the owner can read the file
+            fd = os.open(CREDENTIALS_PATH,
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(credentials.to_json())
+        except OSError as e:
+            raise BackupError(f"Could not save the Google access: {e}") from e
+
+    def _find_backup(self):
+        """Returns the id and date of the most recent backup, or None."""
+        if not self.drive:
+            raise BackupError("Google Drive account not linked.")
+        with _explain_errors():
+            found = self.drive.files().list(
+                q=f"name = '{self.BACKUP_NAME}' and trashed = false",
+                orderBy="modifiedTime desc", pageSize=1,
+                fields="files(id, modifiedTime)"
+            ).execute(num_retries=RETRIES)["files"]
+        return found[0] if found else None
+
+    def upload_backup(self):
+        """Uploads the local data, replacing the previous backup."""
+        files = self._read_local_files()
+        if not files:
+            raise BackupError("There is no local data to back up.")
+
+        previous = self._find_backup()
+        media = MediaIoBaseUpload(io.BytesIO(self._pack(files)),
+                                  mimetype="application/zip", resumable=True)
+        with _explain_errors():
+            if previous:
+                request = self.drive.files().update(
+                    fileId=previous["id"], media_body=media, fields="id")
+            else:
+                request = self.drive.files().create(
+                    body={"name": self.BACKUP_NAME}, media_body=media,
+                    fields="id")
+            request.execute(num_retries=RETRIES)
+
+    def load_backup(self, confirm):
+        """Replaces the local data with the backup.
+
+        Args:
+            confirm: Function that receives the date of the backup and returns
+                whether the local data, which is different, can be replaced.
+
+        Returns:
+            str: "restored", "unchanged" or "canceled".
+        """
+        backup = self._find_backup()
+        if not backup:
+            raise BackupError("No backup found on Google Drive.")
+        with _explain_errors():
+            content = self.drive.files().get_media(
+                fileId=backup["id"]).execute(num_retries=RETRIES)
+
+        files = self._unpack(content)
+        local_files = self._read_local_files()
+        if files == local_files:
+            return "unchanged"
+        if local_files and not confirm(backup["modifiedTime"]):
+            return "canceled"
+
+        try:
+            self._replace_local_files(files)
+        except OSError as e:
+            raise BackupError(f"Could not restore the backup: {e}") from e
+        return "restored"
+
+    ### Zip file
+    @staticmethod
+    def _pack(files: dict[str, bytes]) -> bytes:
+        content = io.BytesIO()
+        # Encrypted data cannot be compressed
+        with zipfile.ZipFile(content, "w", zipfile.ZIP_STORED) as zip_file:
+            for name, data in files.items():
+                zip_file.writestr(name, data)
+        return content.getvalue()
+
+    @classmethod
+    def _unpack(cls, content: bytes) -> dict[str, bytes]:
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as zip_file:
+                files = {name: zip_file.read(name)
+                         for name in zip_file.namelist()}
+        except (zipfile.BadZipFile, NotImplementedError, RuntimeError,
+                EOFError) as e:
+            raise BackupError(f"The backup is damaged: {e}") from e
+
+        if not files or not all(map(cls._is_valid_name, files)):
+            raise BackupError("The backup does not contain valid PyCryptoVault data.")
+        return files
+
+    @staticmethod
+    def _is_valid_name(name: str) -> bool:
+        """Accepts only 'user/file' and 'user/.keys/file', so that nothing can
+        be written outside of the data directory."""
+        parts = name.split("/")
+        if any(part in ("", ".", "..") or "\\" in part or ":" in part
+               for part in parts):
+            return False
+        return len(parts) == 2 or (len(parts) == 3 and parts[1] == ".keys")
+
+    ### Local data
+    def has_local_data(self) -> bool:
+        return bool(self._read_local_files())
+
+    def _read_local_files(self) -> dict[str, bytes]:
+        files = {}
+        for folder, _, names in os.walk(self.data_dir):
+            for name in names:
+                if name.startswith(".tmp-"):    # Left by an interrupted save
+                    continue
+                path = os.path.join(folder, name)
+                relative = os.path.relpath(path, self.data_dir)
+                with open(path, "rb") as f:
+                    files[relative.replace(os.sep, "/")] = f.read()
+        return files
+
+    def _replace_local_files(self, files: dict[str, bytes]):
+        """Writes the new data in another folder and then swaps them, so the
+        current data is kept if anything fails."""
+        parent = os.path.dirname(self.data_dir)
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        # mkdtemp creates the folder with permissions 0700
+        temp_dir = tempfile.mkdtemp(dir=parent, prefix=".restore-")
+        new_dir = os.path.join(temp_dir, "new")
+        old_dir = os.path.join(temp_dir, "old")
+        try:
+            os.mkdir(new_dir, 0o700)
+            for name, data in files.items():
+                path = os.path.join(new_dir, *name.split("/"))
+                folder = new_dir
+                for part in name.split("/")[:-1]:
+                    folder = os.path.join(folder, part)
+                    os.makedirs(folder, mode=0o700, exist_ok=True)
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+
+            if os.path.exists(self.data_dir):
+                os.rename(self.data_dir, old_dir)
+            os.rename(new_dir, self.data_dir)
+        except BaseException:
+            if os.path.exists(old_dir) and not os.path.exists(self.data_dir):
+                os.rename(old_dir, self.data_dir)
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise
+        shutil.rmtree(temp_dir, ignore_errors=True)

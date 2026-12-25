@@ -1,0 +1,139 @@
+# Development notes
+
+## Architecture
+
+```mermaid
+flowchart TD
+    User([Terminal]) <--> Client["pycryptovault.py<br/>menu, commands and screens"]
+    Client --> PyCryptoVault
+    subgraph app [vault_app.py]
+        PyCryptoVault --> AuthSystem
+        PyCryptoVault --> VaultFileManager
+        AuthSystem --> VaultFileManager
+    end
+    AuthSystem --> CryptoManager
+    PyCryptoVault --> CryptoManager
+    PyCryptoVault --> BackupManager
+    VaultFileManager --> CryptoManager["CryptoManager<br/>cipher.py"]
+    VaultFileManager <--> Files[(".pycryptovault/vaults")]
+    BackupManager["BackupManager<br/>backup.py"] <--> Files
+    BackupManager <--> Drive[(Google Drive)]
+```
+
+| File | Contents |
+| --- | --- |
+| [`pycryptovault.py`](../src/pycryptovault.py) | The client: menu, commands and `curses` screens. It only uses the application through the `PyCryptoVault` class |
+| [`vault_app.py`](../src/vault_app.py) | `PyCryptoVault`, the interface for clients; `AuthSystem`, registration and login; `VaultFileManager`, reading and writing files; `User`, the keys of the current user |
+| [`models.py`](../src/models.py) | `Secret`, `ContainerInfo` and `ContainerManager`, the index of containers |
+| [`cipher.py`](../src/cipher.py) | `CryptoManager`, all the cryptography, based on the `cryptography` library |
+| [`backup.py`](../src/backup.py) | `BackupManager`, the backup to Google Drive with the official Google libraries |
+
+### Data model
+
+```mermaid
+classDiagram
+    class PyCryptoVault
+    class User {
+        username: str
+        key: bytes
+        private_key: RSAPrivateKey
+    }
+    class ContainerManager {
+        containers: dict[id, ContainerInfo]
+        name_index: dict[name, id]
+    }
+    class ContainerInfo {
+        id: str
+        name: str
+        key: bytes
+    }
+    class Secret {
+        name: str
+        data: str
+    }
+    class BackupManager {
+        data_dir: str
+        drive: Resource
+    }
+    PyCryptoVault --> "0..1" User : user
+    PyCryptoVault --> "0..1" ContainerManager : c_manager
+    PyCryptoVault --> "0..1" BackupManager : backup_manager
+    ContainerManager --> "*" ContainerInfo : containers
+    ContainerInfo ..> "*" Secret : stored in its file
+```
+
+## Files on disk
+
+Each user has a folder in `VaultFileManager.DATA_PATH`, which by default is `.pycryptovault/vaults` in the project folder:
+
+```text
+.pycryptovault/vaults/<username>/
+├── .keys/
+│   ├── <username>_salt          Random salt for PBKDF2
+│   ├── <username>_private_key   RSA key, encrypted with the password key
+│   └── <username>_public_key
+├── key                          User key: signature + RSA-OAEP ciphertext
+├── main                         Index with the name and key of each container
+└── <container id>               One file for each container, with its secrets
+```
+
+`main` and the containers are JSON encrypted with AES-256-GCM. The file starts with the 12-byte nonce, followed by the ciphertext and its tag.
+
+### Login
+
+1. Check that the user exists and read the salt.
+2. Derive the password key with PBKDF2.
+3. Decrypt the RSA private key. If it fails, the password is wrong.
+4. Verify the signature of `key` and decrypt it to get the user key.
+5. Decrypt `main` and load the index of containers.
+
+Opening a container uses its key from the index. Everything is decrypted in memory and never written to disk as plain text.
+
+## Design decisions
+
+### Encryption
+
+- **AES-GCM instead of AES-CBC.** The first version used CBC, which does not detect changes, and reused the same key and IV on every save. GCM authenticates the data, and a new nonce is generated every time.
+- **Files bound to their context.** The type of file and the username or container id are authenticated with each file, so an attacker cannot swap two valid files.
+- **A signed user key.** Anyone can encrypt with a public key. Without the signature, someone with write access could replace `key` and `main` with their own.
+- **One key for each container.** Exposing one container key does not expose the others.
+- Argon2id would resist attacks with GPUs better than PBKDF2. It is a possible improvement.
+
+### Files
+
+- Files have permissions `0600` and folders `0700`.
+- A file is written to a temporary copy and then replaced, so an interrupted save keeps the previous version.
+- The file name is the container id and never the name chosen by the user, which could contain `../`.
+
+### Client
+
+- Secrets are written, viewed and edited in a `curses` screen that is wiped when closed, so they do not stay in the terminal history. Only the selected secret can be revealed. An external editor would write the secret to a temporary file.
+- The menu closes after 3 failed logins, and sessions after 5 minutes without activity. The timer only runs while waiting for the user, so it never interrupts a save.
+- The limit of 3 attempts does not stop someone who has copied the files. PBKDF2 and a good password do.
+- Secrets are edited and deleted by comparing their content, not their position. If another session has changed the container, the wrong secret is not modified.
+
+### Backup
+
+- The backup is a single zip with the encrypted data of all the local users, so an interrupted upload never leaves a mixed copy.
+- Only the `drive.file` permission is requested: the application cannot see the rest of the Drive.
+- When restoring, file names that could leave the data folder are rejected. The new data is written apart and swapped at the end, so an error keeps the current data.
+- The session ends after restoring, because the keys in memory may not match the restored files.
+- On a computer without data, the backup can be restored without a PyCryptoVault login, because there are no users yet.
+- Someone with access to the Google account can see the user names and the number of containers, or replace the backup with an old one. To read the secrets they would have to guess the PyCryptoVault password.
+
+The general limitations are listed in the [README](../README.md#what-it-does-not-protect-against).
+
+## Tests
+
+The tests are in [`tests/`](../tests) and use a temporary folder instead of the real data. [`tests/fixtures/test_user`](../tests/fixtures/test_user) is a vault created in advance, with a test password, which checks that library updates do not prevent opening existing vaults. If the file format changes on purpose, it must be created again.
+
+Google Drive is replaced by a server in memory, but the Google client library is the real one.
+
+## Possible improvements
+
+- Generate random passwords.
+- Copy a secret to the clipboard.
+- A graphical interface.
+- Other cloud services, such as OneDrive.
+- Export and import a single container.
+- Choose where the data and the keys are stored.

@@ -1,0 +1,33 @@
+# Documentation: https://docs.github.com/code-security/dependabot
+version: 2
+updates:
+  - package-ecosystem: "pip"   # Reads requirements.txt
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    # Each package goes to the first group that matches
+    groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+      # These packages require specific versions of each other, so they are
+      # updated together, including major versions
+      cryptography:
+        applies-to: version-updates
+        patterns: ["cryptography", "cffi", "pycparser"]
+      google:
+        applies-to: version-updates
+        patterns: ["google*", "proto*"]
+      routine:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      actions:
+        patterns: ["*"]
