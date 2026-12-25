@@ -47,6 +47,7 @@ step "Create a container" "create-container web" ""
 step "List the containers" "search-container" ""
 add_secret "github" "first-secret"
 add_secret "mail" "second-secret"
+step "Add a secret with a random password" "generate-secret web bank" ""
 step "Show the first secret in the viewer" "show-container web" '
         answer "show/hide" "\r"
         answer "first-secret" ""

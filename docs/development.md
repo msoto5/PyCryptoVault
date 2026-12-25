@@ -6,6 +6,7 @@
 flowchart TD
     User([Terminal]) <--> Client["pycryptovault.py<br/>menu, commands and screens"]
     Client --> PyCryptoVault
+    Client --> Passwords["passwords.py"]
     subgraph app [vault_app.py]
         PyCryptoVault --> AuthSystem
         PyCryptoVault --> VaultFileManager
@@ -26,6 +27,7 @@ flowchart TD
 | [`vault_app.py`](../src/vault_app.py) | `PyCryptoVault`, the interface for clients; `AuthSystem`, registration and login; `VaultFileManager`, reading and writing files; `User`, the keys of the current user |
 | [`models.py`](../src/models.py) | `Secret`, `ContainerInfo` and `ContainerManager`, the index of containers |
 | [`cipher.py`](../src/cipher.py) | `CryptoManager`, all the cryptography, based on the `cryptography` library |
+| [`passwords.py`](../src/passwords.py) | `generate_password`, the random password generator |
 | [`backup.py`](../src/backup.py) | `BackupManager`, the backup to Google Drive with the official Google libraries |
 
 ### Data model
@@ -108,6 +110,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 ### Client
 
 - Secrets are written, viewed and edited in a `curses` screen that is wiped when closed, so they do not stay in the terminal history. Only the selected secret can be revealed. An external editor would write the secret to a temporary file.
+- Random passwords use the `secrets` module and go straight into the secret, without being shown. A password without all the selected types of characters is discarded whole, instead of forcing a character in some position, so that all the valid ones are equally likely.
 - The menu closes after 3 failed logins, and sessions after 5 minutes without activity. The timer only runs while waiting for the user, so it never interrupts a save.
 - The limit of 3 attempts does not stop someone who has copied the files. PBKDF2 and a good password do.
 - Secrets are edited and deleted by comparing their content, not their position. If another session has changed the container, the wrong secret is not modified.
@@ -131,7 +134,6 @@ Google Drive is replaced by a server in memory, but the Google client library is
 
 ## Possible improvements
 
-- Generate random passwords.
 - Copy a secret to the clipboard.
 - A graphical interface.
 - Other cloud services, such as OneDrive.

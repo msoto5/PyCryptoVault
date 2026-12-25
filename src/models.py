@@ -14,6 +14,13 @@ class InvalidContainerNameError(Exception):
         super().__init__(
             "Container names cannot be empty or contain control characters.")
 
+class InvalidSecretNameError(Exception):
+    """Raised when a secret name is empty or has control characters."""
+
+    def __init__(self):
+        super().__init__(
+            "Secret names cannot be empty or contain control characters.")
+
 class SecretNotFoundError(Exception):
     """Raised when a secret is no longer in the container."""
 
