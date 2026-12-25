@@ -5,6 +5,7 @@ src/credentials.json
 client_secret*.json
 !client_secrets.example.json
 # Private notes for coding agents
+CLAUDE.md
 CLAUDE.local.md
 
 # Byte-compiled / optimized / DLL files
