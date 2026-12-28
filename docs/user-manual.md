@@ -170,6 +170,26 @@ If the local data is different, PyCryptoVault asks before replacing the data of 
 
 On a new computer, use the `load-backup-from-google-drive` command: if there is no local data, it does not ask for a PyCryptoVault user. In the window, use **Restore a backup from Google Drive**, in the login page.
 
+## Updating
+
+Your data is in the folder `.pycryptovault`, inside the project folder. Close PyCryptoVault before updating.
+
+If you cloned the repository, run this from the project folder, with the virtual environment activated:
+
+```bash
+git pull
+python -m pip install -r requirements-gui.txt     # Or requirements.txt, without the window
+```
+
+If you downloaded a release, install the new one in another folder, as explained in the [README](../README.md#installation). **Before opening it**, copy your data, and the Google client if you use it:
+
+```bash
+cp -a old-folder/.pycryptovault new-folder/
+cp -a old-folder/src/client_secrets.json new-folder/src/
+```
+
+Check that you can open your secrets in the new version before deleting the old folder.
+
 ## Demo
 
 The [demo script](../testing_ground/demo.sh) goes through the main features, waiting for you between steps. It needs `expect` (`sudo apt install expect` on Debian and Ubuntu). From the project folder:

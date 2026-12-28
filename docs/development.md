@@ -198,6 +198,17 @@ The window is tested without a screen, with the `offscreen` platform of Qt. The 
 
 Google Drive is replaced by a server in memory, but the Google client library is the real one.
 
+## Releases
+
+The versions are like `v1.2.3`: the first number changes if existing vaults or scripts need changes, the second one with new features, and the third one with fixes. To publish one, with `main` up to date and its tests passed:
+
+```bash
+git tag -a v1.2.3 -m "PyCryptoVault v1.2.3"
+git push origin v1.2.3
+```
+
+[`release.yml`](../.github/workflows/release.yml) runs the tests again, checks that the tag is in `main` and publishes the release, with [the same introduction](../.github/release-notes.md) for all of them and the list of pull requests. GitHub adds the source code. If something fails, nothing is published.
+
 ## Possible improvements
 
 - Clipboard on WSL and on more Wayland desktops.
