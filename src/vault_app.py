@@ -23,6 +23,9 @@ class FileCorruptedException(Exception):
         self.message = message
         super().__init__(self.message)
 
+class DeletionError(Exception):
+    """Raised when the files of a user could not be deleted."""
+
 class UserDeletedError(Exception):
     """Raised when another session has deleted the user."""
 
@@ -314,27 +317,28 @@ class VaultFileManager:
 
     @classmethod
     def delete_user(cls, username):
-        files = cls.get_filepaths(username)
-        user_dir = files['user_dir']
+        """Deletes all the files of a user.
 
-        files2delete = [
-            files['salt'],
-            files['private_key'],
-            files['public_key'],
-            files['key'],
-            files['main'],
-        ]
-
-        for f in files2delete:
-            try:
-                os.remove(f)
-            except Exception as e:
-                print(f"Error deleting file {f}: {e}")
-        if os.path.exists(user_dir):
-            try:
-                shutil.rmtree(user_dir)
-            except Exception as e:
-                print(f"Error deleting directory {user_dir}: {e}")
+        Raises:
+            DeletionError: If it could not be completed.
+        """
+        user_dir = cls.get_user_dir(username)
+        # Moved first, so that the user never stays half deleted
+        temp_dir = None
+        try:
+            temp_dir = tempfile.mkdtemp(
+                dir=os.path.dirname(os.path.expanduser(cls.DATA_PATH)),
+                prefix=".deleted-")
+            os.rename(user_dir, os.path.join(temp_dir, "user"))
+        except OSError as e:
+            if temp_dir:
+                os.rmdir(temp_dir)
+            raise DeletionError(f"The user could not be deleted: {e}") from e
+        try:
+            shutil.rmtree(temp_dir)
+        except OSError as e:
+            raise DeletionError("The user has been deleted, but some encrypted "
+                                f"files are still in {temp_dir}: {e}") from e
 
 class User:
     """User information of the PyCryptoVault file.
@@ -661,6 +665,24 @@ class PyCryptoVault:
 
     def backup_to_google_drive(self):
         self.__get_backup_manager().upload_backup()
+
+    def is_google_drive_linked(self):
+        return self.__get_backup_manager(linked=False).drive is not None
+
+    def cancel_google_login(self):
+        """Stops waiting for the browser, if it is. The only method that can be
+        called while another one is running in a different thread."""
+        if self.backup_manager:
+            self.backup_manager.cancel_login()
+
+    def download_backup(self):
+        """See BackupManager.download_backup."""
+        return self.__get_backup_manager().download_backup()
+
+    def restore_backup(self, backup):
+        """Restores the data of all the users, which ends the session."""
+        self.__get_backup_manager().restore_backup(backup)
+        self.logout()
 
     def load_backup_from_google_drive(self, confirm):
         """Restores the data of all the users. See BackupManager.load_backup.

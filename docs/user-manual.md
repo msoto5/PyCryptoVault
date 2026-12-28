@@ -1,6 +1,6 @@
 # User manual
 
-Install PyCryptoVault as explained in the [README](../README.md#installation), activate the virtual environment and go to the `src` folder. PyCryptoVault can be used in two ways:
+Install PyCryptoVault as explained in the [README](../README.md#installation), activate the virtual environment and go to the `src` folder. PyCryptoVault has a [window](#graphical-interface), and can also be used in the terminal in two ways:
 
 ```bash
 python pycryptovault.py                       # Interactive menu
@@ -107,8 +107,6 @@ It works on X11 and on GNOME with Wayland. Other Wayland desktops have not been 
 
 ## Graphical interface
 
-> The window is in development. Use the terminal for Google Drive and to delete a user.
-
 Install its requirements, in the same virtual environment, and open it from the `src` folder:
 
 ```bash
@@ -123,6 +121,8 @@ The containers are on the left, and the secrets of the selected one on the right
 - When writing a secret, its content is hidden unless you choose **Show content**. **Generate a random password** saves a new password without showing it. When editing, it replaces the previous content, which cannot be recovered.
 - `Ctrl+C` or **Copy** copies the selected secret, even if it is hidden. The clipboard is cleared within 10 seconds, also if you close the window. It needs `xclip`, and has the same [risks and limits](#clipboard) as in the terminal.
 - If a secret has been changed in another session while you were editing it, there is a warning and nothing is overwritten.
+- **Google Drive** links the account, makes a backup or restores it, as explained [below](#google-drive). While the browser is open, you can cancel. On a computer without data, the login page has a button to restore the backup.
+- **User > Delete user** deletes the user and all their containers, but not the backup in Google Drive. If the data is damaged and you cannot log in, the window offers it after checking the password.
 - **Refresh** (`F5`) loads the changes made in other sessions, for example in the terminal.
 - After 4 and a half minutes without activity there is a warning, and 30 seconds later the session closes. Press any key or move the mouse to continue.
 - The session also closes when you lock the screen or suspend the computer. It needs `systemd` and a desktop that tells it that the screen is locked, such as GNOME or KDE Plasma.
@@ -146,7 +146,7 @@ Never commit `client_secrets.json` or `credentials.json`. Both are listed in `.g
 
 The first time, PyCryptoVault opens the browser to ask for access. It only asks for the `drive.file` permission, so it can only see the files it has created, never the rest of your Drive. While the OAuth app is in testing mode, Google asks you to log in again every 7 days.
 
-The access is saved in `src/credentials.json`. The menu deletes it when you log out. After using commands it stays there, so delete the file if you do not want to keep it.
+The access is saved in `src/credentials.json`. The menu and the window delete it when you log out. After using commands it stays there, so delete the file if you do not want to keep it.
 
 ### Backup and restore
 

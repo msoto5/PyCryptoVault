@@ -2,10 +2,14 @@ import io
 import logging
 import os
 import shutil
+import socket
 import tempfile
+import threading
 import webbrowser
 import zipfile
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from urllib.parse import urlparse
 
 import httplib2
 from google.auth.exceptions import GoogleAuthError, RefreshError
@@ -40,6 +44,13 @@ class DriveNotConfiguredError(BackupError):
     """Raised when the Google OAuth client file is missing or not valid."""
 
 
+class LoginCanceledError(BackupError):
+    """Raised when the user stops waiting for the browser."""
+
+    def __init__(self):
+        super().__init__("Google login was canceled.")
+
+
 @contextmanager
 def _explain_errors():
     """Turns the errors of the Google libraries into BackupError."""
@@ -53,6 +64,20 @@ def _explain_errors():
         raise BackupError(f"Google Drive access failed: {e}") from e
     except (GoogleApiError, httplib2.HttpLib2Error, OSError) as e:
         raise BackupError(f"Could not connect to Google Drive: {e}") from e
+
+
+@dataclass
+class DownloadedBackup:
+    """A backup that is different from the local data.
+
+    Attributes:
+        date (str): When it was made, in ISO format.
+        files (dict): Its content.
+        local_files (dict): The local data that it would replace.
+    """
+    date: str
+    files: dict[str, bytes]
+    local_files: dict[str, bytes]
 
 
 class BackupManager:
@@ -70,10 +95,13 @@ class BackupManager:
         """
         self.data_dir = data_dir
         self.drive = None
+        self._flow = None           # Only while waiting for the browser
+        self._canceled = False
 
     ### Google Drive
     def link_account(self):
         """Links the Google Drive account, using the browser if needed."""
+        self._canceled = False
         with _explain_errors():
             credentials = self._load_credentials()
         if not credentials:
@@ -94,8 +122,24 @@ class BackupManager:
         except (FileNotFoundError, ValueError, RefreshError):
             return None
 
-    @staticmethod
-    def _login():
+    def cancel_login(self):
+        """Stops waiting for the browser. It is called from another thread."""
+        self._canceled = True
+        if self._flow:
+            threading.Thread(target=self._interrupt, args=[self._flow],
+                             daemon=True).start()
+
+    def _interrupt(self, flow):
+        # The library cannot be canceled, but it stops waiting when something
+        # connects to its local server without the answer of Google
+        done = threading.Event()
+        while self._flow is flow:
+            with suppress(OSError, TypeError):
+                address = urlparse(flow.redirect_uri)
+                socket.create_connection((address.hostname, address.port), 1).close()
+            done.wait(0.2)
+
+    def _login(self):
         try:
             flow = InstalledAppFlow.from_client_secrets_file(
                 CLIENT_SECRETS_PATH, SCOPES)
@@ -115,16 +159,23 @@ class BackupManager:
         except webbrowser.Error:
             has_browser = False     # The user can still open the printed URL
 
+        self._flow = flow
         try:
+            if self._canceled:
+                raise LoginCanceledError()
             return flow.run_local_server(
                 port=0, open_browser=has_browser, timeout_seconds=LOGIN_TIMEOUT,
                 success_message="PyCryptoVault has received the answer. "
                                 "You can close this window.")
         except WSGITimeoutError as e:
+            if self._canceled:
+                raise LoginCanceledError() from e
             raise BackupError("Google login was not completed in time.") from e
         # oauthlib raises a Warning if the granted permissions are different
         except (OAuth2Error, Warning, GoogleAuthError, OSError) as e:
             raise BackupError(f"Google login failed: {e}") from e
+        finally:
+            self._flow = None
 
     @staticmethod
     def _save_credentials(credentials):
@@ -170,15 +221,11 @@ class BackupManager:
                     fields="id")
             request.execute(num_retries=RETRIES)
 
-    def load_backup(self, confirm):
-        """Replaces the local data with the backup.
-
-        Args:
-            confirm: Function that receives the date of the backup and returns
-                whether the local data, which is different, can be replaced.
+    def download_backup(self):
+        """Downloads the backup without changing the local data.
 
         Returns:
-            str: "restored", "unchanged" or "canceled".
+            DownloadedBackup: Or None if it is the same as the local data.
         """
         backup = self._find_backup()
         if not backup:
@@ -190,19 +237,37 @@ class BackupManager:
         files = self._unpack(content)
         local_files = self._read_local_files()
         if files == local_files:
-            return "unchanged"
-        if local_files and not confirm(backup["modifiedTime"]):
-            return "canceled"
+            return None
+        return DownloadedBackup(backup["modifiedTime"], files, local_files)
 
+    def restore_backup(self, backup: DownloadedBackup):
+        """Replaces the local data, unless it has changed since the download."""
         try:
             with data_lock(self.data_dir):
                 # Another session may have saved something in the meantime
-                if self._walk_local_files() != local_files:
+                if self._walk_local_files() != backup.local_files:
                     raise BackupError("The local data has changed meanwhile. "
                                       "Nothing has been restored. Try again.")
-                self._replace_local_files(files)
+                self._replace_local_files(backup.files)
         except OSError as e:
             raise BackupError(f"Could not restore the backup: {e}") from e
+
+    def load_backup(self, confirm):
+        """Replaces the local data with the backup.
+
+        Args:
+            confirm: Function that receives the date of the backup and returns
+                whether the local data, which is different, can be replaced.
+
+        Returns:
+            str: "restored", "unchanged" or "canceled".
+        """
+        backup = self.download_backup()
+        if not backup:
+            return "unchanged"
+        if backup.local_files and not confirm(backup.date):
+            return "canceled"
+        self.restore_backup(backup)
         return "restored"
 
     ### Zip file

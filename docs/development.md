@@ -29,7 +29,7 @@ flowchart TD
 | File | Contents |
 | --- | --- |
 | [`pycryptovault.py`](../src/pycryptovault.py) | The client: menu, commands and `curses` screens. It only uses the application through the `PyCryptoVault` class |
-| [`pycryptovault_gui.py`](../src/pycryptovault_gui.py) and [`gui/`](../src/gui) | The graphical client, in development. Like the terminal one, it only uses the `PyCryptoVault` class |
+| [`pycryptovault_gui.py`](../src/pycryptovault_gui.py) and [`gui/`](../src/gui) | The graphical client. Like the terminal one, it only uses the `PyCryptoVault` class |
 | [`session.py`](../src/session.py) | The rules that are the same for every client: inactivity time, login attempts, errors explained to the user and deletion of the Google Drive access |
 | [`vault_app.py`](../src/vault_app.py) | `PyCryptoVault`, the interface for clients; `AuthSystem`, registration and login; `VaultFileManager`, reading and writing files; `User`, the keys of the current user |
 | [`models.py`](../src/models.py) | `Secret`, `ContainerInfo` and `ContainerManager`, the index of containers |
@@ -126,6 +126,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - It uses `flock`, so the system releases it if the program ends unexpectedly. It may not work in network folders, or in folders synchronized between computers.
 - There is one lock for all the users, outside of `vaults`, because restoring a backup replaces that whole folder.
 - When restoring, the data is compared again after the confirmation. If another session has changed it meanwhile, nothing is restored.
+- A user is deleted by moving their folder first, so they are never left half deleted.
 - When deleting a container, the index is saved before deleting the file, so it never points to a missing file.
 
 ### Client
@@ -147,6 +148,8 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - The visible content cannot be selected, because on Linux that copies it to a second clipboard (the primary selection) which is never cleared.
 - When writing a secret, the visible field gives nothing to the clipboard of Qt, so selecting, dragging or `Ctrl+C` cannot leave a copy that is not cleared. Copying always uses `clipboard.py`. While the content is hidden, Qt does not allow copying it.
 - The dialogs stay open until the data has been saved. If it fails, what has been written is kept.
+- To restore a backup, it is downloaded first and the user is asked afterwards, with nothing running, so the inactivity time also counts while asking.
+- Waiting for the browser can be canceled, and it is canceled when the computer is locked. The Google library does not support it, so PyCryptoVault connects to its local server to end the wait.
 - Texts are never interpreted as HTML, and control characters are shown escaped.
 - There is one window for each data folder. A lock file, which the system releases if the program ends, decides which one is the first. The next ones ask it to show itself through a local socket that only the user can open.
 - An unexpected error is shown and closes the program, so it never continues in an unknown state.
@@ -183,7 +186,6 @@ Google Drive is replaced by a server in memory, but the Google client library is
 ## Possible improvements
 
 - Clipboard on WSL and on more Wayland desktops.
-- Complete the graphical interface.
 - Other cloud services, such as OneDrive.
 - Export and import a single container.
 - Choose where the data and the keys are stored.

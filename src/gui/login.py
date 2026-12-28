@@ -88,8 +88,16 @@ class _Form(QWidget):
         return "" if username and password else "Write the username and the password."
 
 class LoginPage(_Form):
+    restore_requested = Signal()
+
     def __init__(self, parent=None):
         super().__init__("PyCryptoVault", "Log in", "Create a new user", parent)
+        # Only on a computer without data, where nobody can log in yet
+        self.restore_button = QPushButton("Restore a backup from Google Drive",
+                                          flat=True)
+        self.restore_button.clicked.connect(lambda: self.restore_requested.emit())
+        self.restore_button.hide()
+        self.column.addWidget(self.restore_button)
         self.username.returnPressed.connect(self.password.setFocus)
         self.password.returnPressed.connect(self.submit)
 

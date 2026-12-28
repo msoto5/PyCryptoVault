@@ -1,0 +1,237 @@
+import os
+import shutil
+
+import httplib2
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+
+import vault_app
+from gui.dialogs import GoogleLoginDialog
+from session import USER_ERRORS
+from test_backup import drive, google, google_files, no_network  # noqa: F401
+from test_gui import (PASSWORD, USER, app, clock, fill, in_page, login,  # noqa: F401
+                      message, open_web, other, wait, window)
+from test_gui_editing import click
+from vault_app import DeletionError
+
+
+def choose(button, text):
+    """Uses an option of the menu of a button."""
+    next(a for a in button.menu().actions() if a.text().startswith(text)).trigger()
+
+
+def close_message(window, text):
+    wait(lambda: message(window) and not window.runner.busy)
+    assert text in message(window).text()
+    message(window).close()
+    wait(lambda: not message(window))
+
+
+def login_dialog(window):
+    found = [d for d in window.findChildren(GoogleLoginDialog) if d.isVisible()]
+    return found[0] if found else None
+
+
+### Google Drive
+def test_back_up_and_restore(window, other, drive):  # noqa: F811
+    page = open_web(window)
+    page.toggle()
+    choose(page.drive_button, "Back up")
+    assert not page.revealed
+    close_message(window, "completed successfully")
+    choose(page.drive_button, "Restore")
+    close_message(window, "same as the backup")
+
+    other.create_container("new")
+    choose(page.drive_button, "Restore")
+    wait(lambda: message(window))
+    assert "ALL the local users" in message(window).text()
+    assert "2026-01-01T" not in message(window).text()
+    QTest.keyClick(message(window), Qt.Key.Key_Return)      # Cancel by default
+    wait(lambda: not message(window))
+    assert len(other.list_containers()) == 3 and window.vault.user
+
+    choose(page.drive_button, "Restore")
+    wait(lambda: message(window))
+    click(window, "Replace")
+    wait(lambda: in_page(window, window.login_page))
+    assert "restored successfully" in window.login_page.message.text()
+    assert window.vault.user is None and not page.secrets
+    assert len(other.list_containers()) == 2
+
+
+def test_data_changed_while_asking_is_not_replaced(window, other, drive):  # noqa: F811
+    page = open_web(window)
+    choose(page.drive_button, "Back up")
+    close_message(window, "completed")
+    other.create_container("new")
+    choose(page.drive_button, "Restore")
+    wait(lambda: message(window))
+    other.create_container("newer")
+    click(window, "Replace")
+    wait(lambda: message(window) and "changed meanwhile" in message(window).text())
+    assert len(other.list_containers()) == 4 and window.vault.user
+
+
+def test_inactivity_also_counts_while_asking(window, other, drive, clock):  # noqa: F811
+    page = open_web(window)
+    choose(page.drive_button, "Back up")
+    close_message(window, "completed")
+    other.create_container("new")
+    choose(page.drive_button, "Restore")
+    wait(lambda: message(window) and not window.runner.busy)
+    clock[0] += 301
+    wait(lambda: in_page(window, window.login_page))
+    assert not message(window) and len(other.list_containers()) == 3
+
+
+def test_restore_on_a_new_computer(window, other, drive, vaults_dir):  # noqa: F811
+    other.backup_to_google_drive()
+    window.show_login()
+    wait(lambda: in_page(window, window.login_page))
+    button = window.login_page.restore_button
+    window.runner.run(lambda: None, lambda _: None, window.fail)    # Until it is checked
+    wait(lambda: not window.runner.busy)
+    assert not button.isVisible()
+
+    shutil.rmtree(vaults_dir)
+    window.show_login()
+    wait(button.isVisible)
+    button.click()
+    wait(lambda: "restored" in window.login_page.message.text() and not window.runner.busy)
+    wait(lambda: not button.isVisible())
+    login(window)
+    assert window.vault_page.container_list.count() == 2
+
+
+def test_drive_errors_never_announce_success(window, other, drive, monkeypatch):  # noqa: F811
+    page = open_web(window)
+    for error, text in [(403, "motivo"), (httplib2.ServerNotFoundError("sin red"), "sin red")]:
+        monkeypatch.setattr("googleapiclient.http.time.sleep", lambda s: None, raising=False)
+        drive.fail_with = error
+        for option in ("Back up", "Restore"):
+            choose(page.drive_button, option)
+            wait(lambda: message(window))
+            assert "success" not in message(window).text()
+            close_message(window, text)
+    drive.fail_with = None
+    choose(page.drive_button, "Restore")
+    close_message(window, "No backup found")
+    assert page.secrets and not window.statusBar().currentMessage()
+
+
+def test_drive_not_configured_is_explained(window, other):
+    page = open_web(window)
+    choose(page.drive_button, "Link")
+    close_message(window, "not configured")
+
+
+def test_link_with_the_browser(window, other, google, google_files):  # noqa: F811
+    page = open_web(window)
+    choose(page.drive_button, "Link")
+    close_message(window, "linked successfully")
+    assert len(google["opened"]) == 1
+    credentials = google_files / "credentials.json"
+    assert credentials.exists()
+    page.logout_button.click()
+    wait(lambda: in_page(window, window.login_page))
+    assert not credentials.exists() and not window.vault.is_google_drive_linked()
+
+
+@pytest.mark.parametrize("leave", ["cancel", "lock", "close"])
+def test_waiting_for_the_browser_can_be_ended(
+        window, other, google, google_files, leave):  # noqa: F811
+    google["answer"] = ""       # The user does not answer in the browser
+    page = open_web(window)
+    choose(page.drive_button, "Back up")
+    wait(lambda: login_dialog(window))
+    if leave == "cancel":
+        login_dialog(window).reject()
+        wait(lambda: not window.runner.busy, seconds=5)
+        assert not message(window) and window.vault.user and page.secrets
+    elif leave == "lock":
+        window.system.locked.emit()
+        wait(lambda: in_page(window, window.login_page), seconds=5)
+        assert window.vault.user is None
+        assert "locked" in window.login_page.message.text()
+        assert "failed" not in window.login_page.message.text()
+    else:
+        window.close()
+        wait(lambda: not window.isVisible(), seconds=5)
+    assert not login_dialog(window)
+    assert not (google_files / "credentials.json").exists()
+
+
+def test_failure_while_the_screen_is_locked_is_told_later(window, other, drive):  # noqa: F811
+    page = open_web(window)
+    choose(page.drive_button, "Back up")
+    window.system.locked.emit()     # While linking the account
+    wait(lambda: in_page(window, window.login_page))
+    assert "has not been done" in window.login_page.message.text()
+    assert not drive.files
+
+    page = open_web(window)
+    choose(page.drive_button, "Link")
+    close_message(window, "linked")
+    drive.fail_with = 403
+    choose(page.drive_button, "Back up")
+    window.system.locked.emit()     # While uploading
+    wait(lambda: in_page(window, window.login_page))
+    text = window.login_page.message.text()
+    assert "locked" in text and "failed" in text and "motivo" in text
+
+
+### Delete the user
+def test_delete_user(window, other, vaults_dir):
+    login(window)
+    page = window.vault_page
+    choose(page.user_button, "Delete")
+    assert USER in message(window).text()
+    click(window, "Cancel")
+    assert (vaults_dir / USER).exists()
+    choose(page.user_button, "Delete")
+    click(window, "Delete")
+    wait(lambda: in_page(window, window.login_page))
+    assert "has been deleted" in window.login_page.message.text()
+    assert not (vaults_dir / USER).exists() and window.vault.user is None
+    wait(window.login_page.restore_button.isVisible)
+    assert [p.name for p in vaults_dir.parent.iterdir() if "deleted" in p.name] == []
+
+
+@pytest.mark.parametrize("answer", ["Delete", "Cancel", "inactivity"])
+def test_damaged_user_can_be_deleted(window, other, vaults_dir, clock, answer):  # noqa: F811
+    (vaults_dir / USER / "main").write_bytes(b"")
+    fill(window.login_page, USER, "wrong")
+    wait(lambda: not window.runner.busy and window.login_page.message.text())
+    assert not message(window)      # Only if the password is right
+    fill(window.login_page, USER, PASSWORD)
+    wait(lambda: message(window))
+    assert "damaged" in message(window).text()
+    if answer == "inactivity":
+        clock[0] += 301
+    else:
+        click(window, answer)
+    wait(lambda: not window.runner.busy and not message(window)
+         and window.vault.user is None)
+    assert (vaults_dir / USER).exists() == (answer != "Delete")
+    assert not window.monitor.active
+
+
+def test_failed_deletion_is_reported(other, vaults_dir, monkeypatch):
+    rename = os.rename
+
+    def fail(*args):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(vault_app.os, "rename", fail)
+    with pytest.raises(DeletionError, match="read-only"):
+        other.delete_user()
+    monkeypatch.setattr(vault_app.os, "rename", rename)
+    assert len(other.list_containers()) == 2        # Nothing has been deleted
+
+    monkeypatch.setattr(vault_app.shutil, "rmtree", fail)
+    with pytest.raises(DeletionError, match="still in"):
+        other.delete_user()
+    assert not (vaults_dir / USER).exists()
+    assert DeletionError in USER_ERRORS

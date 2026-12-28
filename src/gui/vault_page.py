@@ -2,8 +2,9 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import (QFontDatabase, QKeySequence, QShortcut,
                            QTextOption)
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QPlainTextEdit, QPushButton,
-                               QSplitter, QStackedWidget, QVBoxLayout, QWidget)
+                               QListWidgetItem, QMenu, QPlainTextEdit,
+                               QPushButton, QSplitter, QStackedWidget,
+                               QVBoxLayout, QWidget)
 
 from gui.login import plain_label
 from session import printable
@@ -47,6 +48,10 @@ class VaultPage(QWidget):
     edit_secret_requested = Signal()
     delete_secret_requested = Signal()
     copy_requested = Signal()
+    link_requested = Signal()
+    backup_requested = Signal()
+    restore_requested = Signal()
+    delete_user_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -57,11 +62,19 @@ class VaultPage(QWidget):
         self.user_label = plain_label()
         self.reload_button = QPushButton("&Refresh", shortcut="F5")
         self.reload_button.clicked.connect(self.reload_requested)
+        self.drive_button = self._menu_button("&Google Drive", {
+            "Link account": self.link_requested,
+            "Back up now": self.backup_requested,
+            "Restore backup\u2026": self.restore_requested})
+        self.user_button = self._menu_button("&User", {
+            "Delete user\u2026": self.delete_user_requested})
         self.logout_button = QPushButton("&Log out")
         self.logout_button.clicked.connect(self.logout_requested)
         top = QHBoxLayout()
         top.addWidget(self.user_label, 1)
         top.addWidget(self.reload_button)
+        top.addWidget(self.drive_button)
+        top.addWidget(self.user_button)
         top.addWidget(self.logout_button)
 
         self.filter = QLineEdit(placeholderText="Search by name or ID",
@@ -155,6 +168,15 @@ class VaultPage(QWidget):
     def _button(text, signal):
         button = QPushButton(text)
         button.clicked.connect(lambda: signal.emit())
+        return button
+
+    @staticmethod
+    def _menu_button(text, actions):
+        button = QPushButton(text)
+        menu = QMenu(button)
+        for name, signal in actions.items():
+            menu.addAction(name).triggered.connect(lambda _, s=signal: s.emit())
+        button.setMenu(menu)
         return button
 
     def clear(self):
