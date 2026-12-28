@@ -32,7 +32,7 @@ If `-u` is not given, commands ask for the username. All of them ask for the pas
 - The username can contain letters, numbers, `_` and `-`, and cannot start with a number.
 - The password needs at least 10 characters, with a lowercase letter, an uppercase letter, a digit and a special character. It cannot contain the username.
 - **The password cannot be recovered.** If you forget it, the secrets are lost.
-- In the menu, the session closes after 5 minutes without activity. The program closes after 3 failed logins.
+- In the menu, the session closes after 5 minutes without activity, or when the screen is locked or the computer is suspended. The screen lock is only noticed with `systemd` and a desktop that tells it, such as GNOME or KDE Plasma. The program closes after 3 failed logins.
 - To leave, use **Logout** to return to the start menu, or **Logout and exit**. `Ctrl+C` also exits safely.
 
 ### Several sessions at the same time
@@ -107,7 +107,7 @@ It works on X11 and on GNOME with Wayland. Other Wayland desktops have not been 
 
 ## Graphical interface
 
-> The window is in development. For now it can create users, log in and show the secrets. Use the terminal for everything else.
+> The window is in development. Use the terminal for Google Drive and to delete a user.
 
 Install its requirements, in the same virtual environment, and open it from the `src` folder:
 
@@ -119,6 +119,10 @@ python pycryptovault_gui.py
 
 The containers are on the left, and the secrets of the selected one on the right. Use **Show**, Enter, Space or a double click to show or hide the selected secret. It is also hidden when you choose another one or minimize the window. On Wayland this can take a few seconds.
 
+- **New container**, **New secret**, **Edit** and **Delete** change the vault. Deleting always asks first.
+- When writing a secret, its content is hidden unless you choose **Show content**. **Generate a random password** saves a new password without showing it. When editing, it replaces the previous content, which cannot be recovered.
+- `Ctrl+C` or **Copy** copies the selected secret, even if it is hidden. The clipboard is cleared within 10 seconds, also if you close the window. It needs `xclip`, and has the same [risks and limits](#clipboard) as in the terminal.
+- If a secret has been changed in another session while you were editing it, there is a warning and nothing is overwritten.
 - **Refresh** (`F5`) loads the changes made in other sessions, for example in the terminal.
 - After 4 and a half minutes without activity there is a warning, and 30 seconds later the session closes. Press any key or move the mouse to continue.
 - The session also closes when you lock the screen or suspend the computer. It needs `systemd` and a desktop that tells it that the screen is locked, such as GNOME or KDE Plasma.

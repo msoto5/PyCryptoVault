@@ -29,7 +29,7 @@ Up/Down: select  Enter: show/hide  e: edit  d: delete  q: exit
 - Secrets are viewed and edited in a separate screen, and do not stay in the terminal history
 - Random password generator, which saves the password without showing it
 - Optional copy to the clipboard, which is cleared within 10 seconds
-- Sessions close after 5 minutes without activity
+- Sessions close after 5 minutes without activity, and when the computer is locked or suspended
 - Optional backup to Google Drive, already encrypted and with access only to its own files
 - Interactive menu, and commands that can be used in scripts
 

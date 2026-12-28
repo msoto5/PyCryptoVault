@@ -12,7 +12,9 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 import backup
+import gui.window
 import pycryptovault_gui
+from clipboard import ClipboardError
 from gui import inactivity
 from gui.inactivity import InactivityMonitor
 from gui.single_instance import SingleInstance
@@ -54,9 +56,26 @@ class FakeSystem(QObject):
         self.delayed = False
 
 
+class FakeClipboard:
+    """The tests never use the real clipboard."""
+
+    copied = []
+    error = None
+
+    def __init__(self):
+        if self.error:
+            raise ClipboardError(self.error)
+
+    def copy(self, text):
+        self.copied.append(text)
+
+
 @pytest.fixture
 def window(app, vaults_dir, tmp_path, monkeypatch):
     monkeypatch.setattr(backup, "CREDENTIALS_PATH", str(tmp_path / "credentials.json"))
+    monkeypatch.setattr(gui.window, "Clipboard", FakeClipboard)
+    FakeClipboard.copied = []
+    FakeClipboard.error = None
     system = FakeSystem()
     window = MainWindow(PyCryptoVault(), system=system)
     window.show()
