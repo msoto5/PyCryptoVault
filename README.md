@@ -42,6 +42,8 @@ Up/Down: select  Enter: show/hide  e: edit  d: delete  q: exit
 
 PyCryptoVault needs Python 3.13 or later on Linux. It uses `curses` and Unix signals, so on Windows it needs WSL.
 
+Download the latest [release](https://github.com/msoto5/PyCryptoVault/releases), or clone the repository to have the last changes:
+
 ```bash
 git clone https://github.com/msoto5/PyCryptoVault.git
 cd PyCryptoVault
@@ -92,7 +94,7 @@ python pycryptovault.py -u alice add-secret web
 python pycryptovault.py -u alice show-container web
 ```
 
-The [user manual](docs/user-manual.md) explains every command, how to set up Google Drive and how to run the demo.
+The [user manual](docs/user-manual.md) explains every command, how to [update](docs/user-manual.md#updating) without losing your data, how to set up Google Drive and how to run the demo.
 
 ## How it protects your secrets
 
@@ -139,6 +141,7 @@ The tests do not need a Google account and never use the network or your real da
 - [User manual](docs/user-manual.md)
 - [Development notes](docs/development.md): architecture, file format and design decisions
 - [Requirements](docs/requirements.md): what the project had to do and how it does it
+- [Security policy](SECURITY.md): how to report a vulnerability
 
 ## Authors
 
