@@ -147,8 +147,8 @@ class MainWindow(QMainWindow):
         self.monitor.start()    # The keys are in memory, as in a session
         self.system.delay_sleep()
         self._confirm_user_deletion(
-            f"Login failed: {error}\n\nThis user can only be deleted. Delete "
-            f"'{self.vault.user.username}' and all their containers?",
+            f"Login failed: {error}\n\nWithout a backup, this user can only be "
+            f"deleted. Delete '{self.vault.user.username}' and all their containers?",
             otherwise=lambda: self.end_session(f"Login failed: {error}"))
 
     def register(self, username, password):

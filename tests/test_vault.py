@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+import vault_app
 from cipher import CryptoManager
 from models import (
     ContainerManager, ContainerNotFoundError, InvalidContainerNameError)
@@ -171,3 +172,92 @@ def test_logout_forgets_the_keys(vault):
     assert vault.user is None and vault.c_manager is None
     with pytest.raises(AuthException):
         vault.list_containers()
+
+
+### Users with missing files
+FILES = ["key", "main", f".keys/{USER}_salt", f".keys/{USER}_private_key",
+         f".keys/{USER}_public_key"]
+OTHER_PASSWORD = "Otra-clave-1234!"
+
+
+def snapshot(folder):
+    return {str(p.relative_to(folder)): p.read_bytes()
+            for p in folder.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_user_with_a_missing_file_cannot_be_registered_again(vaults_dir, name):
+    shutil.copytree(FIXTURES / USER, vaults_dir / USER)
+    (vaults_dir / USER / name).unlink()
+    before = snapshot(vaults_dir)
+    vault = PyCryptoVault()
+    assert vault.is_username_valid(USER, is_a_new_user=True) == (True, False)
+    with pytest.raises(AuthException, match="already exists"):
+        vault.register(USER, OTHER_PASSWORD)
+    assert snapshot(vaults_dir) == before
+
+
+def test_user_with_only_containers_cannot_be_registered_again(vaults_dir):
+    shutil.copytree(FIXTURES / USER, vaults_dir / USER)
+    for name in FILES:
+        (vaults_dir / USER / name).unlink()
+    with pytest.raises(AuthException, match="already exists"):
+        PyCryptoVault().register(USER, OTHER_PASSWORD)
+    assert list(snapshot(vaults_dir)) == [f"{USER}/{CONTAINER}"]
+
+
+@pytest.mark.parametrize("name", FILES[:-1])
+def test_login_says_which_file_is_missing(vaults_dir, name):
+    shutil.copytree(FIXTURES / USER, vaults_dir / USER)
+    (vaults_dir / USER / name).unlink()
+    with pytest.raises(FileCorruptedException, match="backup") as error:
+        PyCryptoVault().login(USER, PASSWORD)
+    assert str(vaults_dir / USER / name) in str(error.value)
+
+
+def test_login_does_not_need_the_public_key(vaults_dir):
+    shutil.copytree(FIXTURES / USER, vaults_dir / USER)
+    (vaults_dir / USER / FILES[-1]).unlink()
+    assert len(open_fixture()) == 1
+
+
+@pytest.mark.parametrize("written", range(6))
+def test_failed_registration_can_be_repeated(vaults_dir, monkeypatch, written):
+    """It fails after writing some files, or when moving them at the end."""
+    write_file, rename = VaultFileManager._write_file, vault_app.os.rename
+    done = []
+
+    def write(path, data):
+        if len(done) == written:
+            raise OSError("disk full")
+        write_file(path, data)
+        done.append(path)
+
+    def move(source, target):
+        if target == str(vaults_dir / USER):
+            raise OSError("disk full")
+        rename(source, target)
+
+    with monkeypatch.context() as m:
+        m.setattr(VaultFileManager, "_write_file", write)
+        m.setattr(vault_app.os, "rename", move)
+        with pytest.raises(Exception, match="disk full"):
+            PyCryptoVault().register(USER, PASSWORD)
+    assert len(done) == min(written, 5)
+    assert not snapshot(vaults_dir)
+    assert sorted(p.name for p in vaults_dir.parent.iterdir()) == ["lock", "vaults"]
+
+    PyCryptoVault().register(USER, OTHER_PASSWORD)
+    PyCryptoVault().login(USER, OTHER_PASSWORD)
+
+
+def test_interrupted_registration_is_replaced(vaults_dir):
+    """Previous versions could leave a folder with only some of the keys."""
+    keys = vaults_dir / USER / ".keys"
+    keys.mkdir(parents=True)
+    (keys / f"{USER}_salt").write_bytes(b"old")
+    (vaults_dir / USER / ".tmp-1").write_bytes(b"old")
+    PyCryptoVault().register(USER, PASSWORD)
+    PyCryptoVault().login(USER, PASSWORD)
+    assert b"old" not in snapshot(vaults_dir).values()
+    assert not list(vaults_dir.parent.glob(".register-*"))

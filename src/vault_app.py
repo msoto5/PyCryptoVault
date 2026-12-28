@@ -23,6 +23,13 @@ class FileCorruptedException(Exception):
         self.message = message
         super().__init__(self.message)
 
+class MissingFileError(FileCorruptedException):
+    """Raised when a file needed to log in does not exist."""
+
+    def __init__(self, path):
+        super().__init__(f"{path} is missing. If you have a backup, restore it "
+                         "to recover the data")
+
 class DeletionError(Exception):
     """Raised when the files of a user could not be deleted."""
 
@@ -101,7 +108,21 @@ class VaultFileManager:
         return user_dir
     
     @classmethod
-    def get_filepaths(cls, username, check=False):
+    def has_user_data(cls, username: str) -> bool:
+        """Whether registering this user would destroy something.
+
+        A folder with only the keys was left by an interrupted registration of
+        a previous version. It has nothing to recover.
+        """
+        try:
+            names = os.listdir(cls.get_user_dir(username))
+        except FileNotFoundError:
+            return False
+        return any(name != ".keys" and not name.startswith(".tmp-")
+                   for name in names)
+
+    @classmethod
+    def get_filepaths(cls, username):
         user_dir = cls.get_user_dir(username)
         keys_dir = os.path.join(user_dir, ".keys")
 
@@ -112,7 +133,7 @@ class VaultFileManager:
         key_file = os.path.join(user_dir, f"key")
         main_file = os.path.join(user_dir, f"main")
 
-        ret = {
+        return {
             'user_dir': user_dir,
             'keys_dir': keys_dir,
             'salt': salt_file,
@@ -121,12 +142,6 @@ class VaultFileManager:
             'key': key_file,
             'main': main_file
         }
-        
-        if check:
-            for f in ret.values():
-                if not os.path.exists(f):
-                    raise FileNotFoundError(f"Missing file: {f}")
-        return ret
     
     @classmethod
     def get_container_filepath(cls, username, container: ContainerInfo):
@@ -138,36 +153,40 @@ class VaultFileManager:
     @classmethod
     def init_user_dir(cls, username, salt, pem_private_key,
                       pem_public_key, c_manager_enc, keys_enc):
+        """Creates a user. The data must be locked.
+
+        The files are written in another folder and moved at the end, so the
+        user never stays half created.
+        """
         files = cls.get_filepaths(username)
         user_dir = files['user_dir']
-        keys_dir = files['keys_dir']
-        salt_file = files['salt']
-        private_key_file = files['private_key']
-        public_key_file = files['public_key']
-        key_file = files['key']
-        main_file = files['main']
+        contents = {
+            files['salt']: salt,
+            files['private_key']: pem_private_key,
+            files['public_key']: pem_public_key,
+            files['key']: keys_enc,
+            files['main']: c_manager_enc
+        }
 
-        os.makedirs(cls.DATA_PATH, mode=0o700, exist_ok=True)
-        os.makedirs(user_dir, mode=0o700, exist_ok=True)
-        logging.debug("User directory created: %s", user_dir)
-
-        os.makedirs(keys_dir, mode=0o700, exist_ok=True)
-        logging.debug("Keys directory created: %s", keys_dir)
-
-        cls._write_file(salt_file, salt)
-        logging.debug("Salt saved in %s", salt_file)
-
-        cls._write_file(private_key_file, pem_private_key)
-        logging.debug("Private key saved in %s", private_key_file)
-
-        cls._write_file(public_key_file, pem_public_key)
-        logging.debug("Public key saved in %s", public_key_file)
-
-        cls._write_file(key_file, keys_enc)
-        logging.debug("Keys saved in %s", key_file)
-
-        cls._write_file(main_file, c_manager_enc)
-        logging.debug("Main file saved in %s", main_file)
+        data_dir = os.path.dirname(user_dir)
+        os.makedirs(data_dir, mode=0o700, exist_ok=True)
+        # mkdtemp creates the folder with permissions 0700
+        temp_dir = tempfile.mkdtemp(dir=os.path.dirname(data_dir),
+                                    prefix=".register-")
+        try:
+            new_dir = os.path.join(temp_dir, "new")
+            os.mkdir(new_dir, 0o700)
+            os.mkdir(os.path.join(new_dir, ".keys"), 0o700)
+            for path, data in contents.items():
+                cls._write_file(
+                    os.path.join(new_dir, os.path.relpath(path, user_dir)), data)
+            if os.path.exists(user_dir):    # See has_user_data
+                os.rename(user_dir, os.path.join(temp_dir, "old"))
+            os.rename(new_dir, user_dir)
+            logging.debug("User directory created: %s", user_dir)
+        finally:
+            # If something is left, it has nothing useful
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
     @classmethod
     def read_salt(cls, username):
@@ -177,8 +196,8 @@ class VaultFileManager:
         try:
             with open(salt_file, 'rb') as f:
                 salt = f.read()
-        except FileNotFoundError as e:
-            raise FileNotFoundError(f"Salt file not found: {salt_file}")
+        except FileNotFoundError:
+            raise MissingFileError(salt_file) from None
 
         return salt
     
@@ -187,19 +206,24 @@ class VaultFileManager:
         files = cls.get_filepaths(username)
         private_key_file = files['private_key']
 
-        with open(private_key_file, 'rb') as pem_file:
-            private_key = serialization.load_pem_private_key(
-                pem_file.read(), password=password_key)
-            
-        return private_key
+        try:
+            with open(private_key_file, 'rb') as pem_file:
+                pem = pem_file.read()
+        except FileNotFoundError:
+            raise MissingFileError(private_key_file) from None
+
+        return serialization.load_pem_private_key(pem, password=password_key)
 
     @classmethod
     def read_key_file(cls, username, private_key):
         files = cls.get_filepaths(username)
         key_file = files['key']
 
-        with open(key_file, 'rb') as f:
-            data = f.read()
+        try:
+            with open(key_file, 'rb') as f:
+                data = f.read()
+        except FileNotFoundError:
+            raise MissingFileError(key_file) from None
 
         signature_length = private_key.key_size // 8
         signature = data[:signature_length]
@@ -222,8 +246,8 @@ class VaultFileManager:
         try:
             with open(main_file, 'rb') as f:
                 main_enc = f.read()
-        except FileNotFoundError as e:
-            raise FileNotFoundError(f"Main file not found: {main_file}")
+        except FileNotFoundError:
+            raise MissingFileError(main_file) from None
         except Exception as e:
             raise FileCorruptedException(f"Error reading main file: {main_file}")
 
@@ -385,7 +409,7 @@ class AuthSystem:
         if not cls.validate_username(username):
             logging.debug("Invalid username: %s", username)
             raise AuthException("Invalid username")
-        if cls.user_exists(username):
+        if VaultFileManager.has_user_data(username):
             logging.debug("User already exists: %s", username)
             raise AuthException("User already exists")
         if not cls.validate_password(password, username):
@@ -416,7 +440,7 @@ class AuthSystem:
 
         with data_lock(VaultFileManager.DATA_PATH):
             # Another session may have registered it while creating the keys
-            if cls.user_exists(username):
+            if VaultFileManager.has_user_data(username):
                 raise AuthException("User already exists")
             VaultFileManager.init_user_dir(username=username,
                                         salt=salt,
@@ -446,6 +470,8 @@ class AuthSystem:
                 raise AuthException("User does not exist")
             try:
                 private_key = VaultFileManager.read_private_key(username, password_key)
+            except MissingFileError:
+                raise
             except Exception:
                 raise AuthException("Password is incorrect")
             sym_key = VaultFileManager.read_key_file(username, private_key)
@@ -487,12 +513,9 @@ class AuthSystem:
     
     @staticmethod
     def user_exists(username: str) -> bool:
-        try:
-            VaultFileManager.get_filepaths(username, check=True)
-            return True
-        except FileNotFoundError as e:
-            return False
-        
+        """A user with missing files also exists: see MissingFileError."""
+        return os.path.isdir(VaultFileManager.get_user_dir(username))
+
 class PyCryptoVault:
 
     def __init__(self):
@@ -514,7 +537,9 @@ class PyCryptoVault:
                 self.c_manager = VaultFileManager.read_main_file(
                     username=self.user.username,
                     sym_key=self.user.key)
-            except FileNotFoundError:
+            except MissingFileError:
+                if AuthSystem.user_exists(self.user.username):
+                    raise
                 raise UserDeletedError() from None
             yield
 
@@ -527,14 +552,14 @@ class PyCryptoVault:
 
     ### Auth functions
     def is_username_valid(self, username, is_a_new_user=False):
-        valid_name = AuthSystem.validate_username(username)
-        already_exist = AuthSystem.user_exists(username)
+        if not AuthSystem.validate_username(username):
+            return False, False     # It must not be used as a path
         if is_a_new_user:
             # (VALID CHARACTERS?, NOT ALREADY EXIST?=VALID?)
-            return valid_name, not already_exist
+            return True, not VaultFileManager.has_user_data(username)
         else:
             # (VALID CHARACTERS?, ALREADY EXIST?=VALID?)
-            return valid_name, already_exist
+            return True, AuthSystem.user_exists(username)
     
     def is_password_valid(self, password, username):
         return AuthSystem.validate_password(password, username)

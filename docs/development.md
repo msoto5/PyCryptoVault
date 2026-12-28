@@ -95,7 +95,7 @@ Next to `vaults` there is an empty file called `lock`, used to [coordinate the s
 
 ### Login
 
-1. Check that the user exists and read the salt.
+1. Check that the user exists and read the salt. If any of the files is missing, the error says which one. The public key is not needed.
 2. Derive the password key with PBKDF2.
 3. Decrypt the RSA private key. If it fails, the password is wrong.
 4. Verify the signature of `key` and decrypt it to get the user key.
@@ -117,6 +117,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 
 - Files have permissions `0600` and folders `0700`.
 - A file is written to a temporary copy and then replaced, so an interrupted save keeps the previous version.
+- A new user is created in another folder and moved at the end, so they are never left half created. A user exists if their folder exists, even if files are missing: registering them again would destroy the keys of their containers. Only a folder that has nothing but `.keys`, left by an interrupted registration of a previous version, is replaced.
 - The file name is the container id and never the name chosen by the user, which could contain `../`.
 
 ### Simultaneous sessions
