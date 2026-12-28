@@ -5,6 +5,7 @@ import re
 import socket
 import stat
 import threading
+import time
 import tracemalloc
 import urllib.request
 import warnings
@@ -18,7 +19,8 @@ from googleapiclient.discovery import build
 
 import backup
 import pycryptovault
-from backup import BackupError, BackupManager, DriveNotConfiguredError
+from backup import (BackupError, BackupManager, DriveNotConfiguredError,
+                    LoginCanceledError)
 from vault_app import PyCryptoVault
 
 USER = "test_user"
@@ -460,6 +462,7 @@ def google(google_files, monkeypatch):
     monkeypatch.setattr("google.oauth2.credentials._GOOGLE_OAUTH2_TOKEN_ENDPOINT",
                         f"http://127.0.0.1:{server.server_port}/token")
     monkeypatch.setenv("OAUTHLIB_INSECURE_TRANSPORT", "1")
+    monkeypatch.setattr(backup, "LOGIN_TIMEOUT", 8)     # Never minutes in a test
     monkeypatch.setattr("webbrowser.get", lambda using=None: Browser())
     (google_files / "client.json").write_text(json.dumps({"installed": {
         "client_id": "id-de-prueba", "client_secret": "valor-de-prueba",
@@ -501,6 +504,36 @@ def test_rejected_or_abandoned_login(google, google_files, monkeypatch, answer, 
     with pytest.raises(BackupError, match=message):
         BackupManager("").link_account()
     assert not (google_files / "credentials.json").exists()
+
+
+def test_login_canceled_before_it_starts(google, google_files, tmp_path):
+    google["answer"] = ""
+    manager = BackupManager(str(tmp_path / "vaults"))
+    manager.cancel_login()      # While it was waiting for its turn
+    start = time.monotonic()
+    with pytest.raises(LoginCanceledError):
+        manager.link_account()
+    assert time.monotonic() - start < 5
+    assert not google["opened"] and not manager.drive
+
+    google["answer"] = "code=codigo"
+    manager.link_account()      # It does not affect the next one
+    assert manager.drive and len(google["opened"]) == 1
+
+
+def test_login_canceled_when_it_was_about_to_end(google, google_files, tmp_path):
+    manager = BackupManager(str(tmp_path / "vaults"))
+    login = manager._login
+
+    def cancel_at_the_end():
+        credentials = login()
+        manager.cancel_login()
+        return credentials
+
+    manager._login = cancel_at_the_end
+    with pytest.raises(LoginCanceledError):
+        manager.link_account()
+    assert not manager.drive and not (google_files / "credentials.json").exists()
 
 
 def test_client_secrets_problems_are_explained(google_files, vaults_dir, capsys):

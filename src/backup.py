@@ -114,15 +114,26 @@ class BackupManager:
 
     ### Google Drive
     def link_account(self):
-        """Links the Google Drive account, using the browser if needed."""
-        self._canceled = False
-        with _explain_errors():
-            credentials = self._load_credentials()
-        if not credentials:
-            credentials = self._login()
-            self._save_credentials(credentials)
-        self.drive = build("drive", "v3", credentials=credentials,
-                           cache_discovery=False)
+        """Links the Google Drive account, using the browser if needed.
+
+        Raises:
+            LoginCanceledError: If cancel_login is called before it ends, even
+                if it was before it started.
+        """
+        try:
+            with _explain_errors():
+                credentials = self._load_credentials()
+            is_new = not credentials
+            if is_new:
+                credentials = self._login()
+            if self._canceled:
+                raise LoginCanceledError()
+            if is_new:
+                self._save_credentials(credentials)
+            self.drive = build("drive", "v3", credentials=credentials,
+                               cache_discovery=False)
+        finally:
+            self._canceled = False      # The next one is not canceled
 
     @staticmethod
     def _load_credentials():
@@ -137,7 +148,10 @@ class BackupManager:
             return None
 
     def cancel_login(self):
-        """Stops waiting for the browser. It is called from another thread."""
+        """Stops waiting for the browser. It is called from another thread.
+
+        If there is no login running, it cancels the next one.
+        """
         self._canceled = True
         if self._flow:
             threading.Thread(target=self._interrupt, args=[self._flow],

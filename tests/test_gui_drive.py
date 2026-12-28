@@ -214,6 +214,32 @@ def test_waiting_for_the_browser_can_be_ended(
     assert not (google_files / "credentials.json").exists()
 
 
+def test_login_canceled_while_it_waits_for_its_turn(
+        window, other, google, google_files):  # noqa: F811
+    google["answer"] = ""
+    page = open_web(window)
+    end = threading.Event()
+    window.runner.run(lambda: end.wait(10), lambda _: None, window.fail, blocking=False)
+    choose(page.drive_button, "Link")
+    window.system.locked.emit()
+    end.set()
+    wait(lambda: in_page(window, window.login_page), seconds=5)
+    assert not google["opened"]
+    assert "has not been done" in window.login_page.message.text()
+
+
+def test_leaving_without_a_login_does_not_cancel_the_next_one(
+        window, other, google, google_files):  # noqa: F811
+    page = open_web(window)
+    window.vault.is_google_drive_linked()       # The manager already exists
+    window.runner.run(lambda: None, lambda _: None, window.fail)
+    window.close()                              # It waits for the operation
+    window.close_when_idle = False              # As if it had not been closed
+    wait(lambda: not window.runner.busy)
+    choose(page.drive_button, "Link")
+    close_message(window, "linked successfully")
+
+
 def test_failure_while_the_screen_is_locked_is_told_later(window, other, drive):  # noqa: F811
     page = open_web(window)
     choose(page.drive_button, "Back up")

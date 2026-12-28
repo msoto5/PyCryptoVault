@@ -21,6 +21,8 @@ from vault_app import (AuthException, DeletionError, FileCorruptedException,
                        UserDeletedError)
 from watch import now
 
+DRIVE_NOT_DONE = "\nThe Google Drive operation has not been done."
+
 class MainWindow(QMainWindow):
     """The only window. It has one session at most.
 
@@ -38,6 +40,7 @@ class MainWindow(QMainWindow):
         self.focused = None
         self.question = None        # The open one, if any
         self.exit_code = 0
+        self.linking = False        # Whether a Google login has been requested
         self.failing = False        # After an unexpected error
         self.close_error = None
 
@@ -204,7 +207,7 @@ class MainWindow(QMainWindow):
         if self.runner.busy:    # A save is never interrupted
             self.lock_when_idle = message
             self._hide_secrets()
-            self.vault.cancel_google_login()
+            self._cancel_link()
         elif self.monitor.active:
             self.end_session(message)
         elif not self.failing:      # Otherwise it is already closed
@@ -385,6 +388,8 @@ class MainWindow(QMainWindow):
             self.statusBar().clearMessage()
             if not isinstance(error, LoginCanceledError):
                 self.show_error(error)
+            elif self.lock_when_idle:
+                self.lock_when_idle += DRIVE_NOT_DONE
             self._forget_drive()
 
         def done(result):
@@ -400,13 +405,14 @@ class MainWindow(QMainWindow):
             return
 
         dialog = GoogleLoginDialog(self)
-        dialog.rejected.connect(self.vault.cancel_google_login)
+        dialog.rejected.connect(self._cancel_link)
         # With a saved access there is nothing to accept
         delay = QTimer(dialog, singleShot=True, interval=700)
         delay.timeout.connect(dialog.open)
         delay.start()
 
         def close_dialog():
+            self.linking = False
             delay.stop()
             dialog.accept()
             dialog.deleteLater()
@@ -421,12 +427,19 @@ class MainWindow(QMainWindow):
             failed(error)
 
         self.statusBar().showMessage("Linking the Google Drive account\u2026")
+        self.linking = True
         self.runner.run(self.vault.link_google_drive, linked, not_linked)
+
+    def _cancel_link(self):
+        """Stops waiting for the browser. Without a login, it would cancel the
+        next one."""
+        if self.linking:
+            self.vault.cancel_google_login()
 
     def _continue_drive(self, step):
         """Does the next step, unless the session is about to be closed."""
         if self.lock_when_idle:
-            self.lock_when_idle += "\nThe Google Drive operation has not been done."
+            self.lock_when_idle += DRIVE_NOT_DONE
         elif not self.close_when_idle:
             step()
 
@@ -563,7 +576,7 @@ class MainWindow(QMainWindow):
             return
         self.failing = True
         self.monitor.stop()
-        self.vault.cancel_google_login()
+        self._cancel_link()
         self.runner.forget_answers()
         self._close_dialogs()
         self.vault_page.clear()
@@ -676,7 +689,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         if self.runner.busy:    # A save is never interrupted
             self.close_when_idle = True
-            self.vault.cancel_google_login()
+            self._cancel_link()
             event.ignore()
             return
         event.accept()
