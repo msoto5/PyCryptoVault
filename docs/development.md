@@ -5,6 +5,9 @@
 ```mermaid
 flowchart TD
     User([Terminal]) <--> Client["pycryptovault.py<br/>menu, commands and screens"]
+    Desktop([Desktop]) <--> Window["pycryptovault_gui.py and gui/<br/>window"]
+    Window --> PyCryptoVault
+    Window --> Session
     Client --> PyCryptoVault
     Client --> Session["session.py"]
     Client --> Passwords["passwords.py"]
@@ -26,6 +29,7 @@ flowchart TD
 | File | Contents |
 | --- | --- |
 | [`pycryptovault.py`](../src/pycryptovault.py) | The client: menu, commands and `curses` screens. It only uses the application through the `PyCryptoVault` class |
+| [`pycryptovault_gui.py`](../src/pycryptovault_gui.py) and [`gui/`](../src/gui) | The graphical client, in development. Like the terminal one, it only uses the `PyCryptoVault` class |
 | [`session.py`](../src/session.py) | The rules that are the same for every client: inactivity time, login attempts, errors explained to the user and deletion of the Google Drive access |
 | [`vault_app.py`](../src/vault_app.py) | `PyCryptoVault`, the interface for clients; `AuthSystem`, registration and login; `VaultFileManager`, reading and writing files; `User`, the keys of the current user |
 | [`models.py`](../src/models.py) | `Secret`, `ContainerInfo` and `ContainerManager`, the index of containers |
@@ -131,6 +135,17 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - The limit of 3 attempts does not stop someone who has copied the files. PBKDF2 and a good password do.
 - Secrets are edited and deleted by comparing their content, not their position. If another session has changed the container, the wrong secret is not modified.
 
+### Graphical interface
+
+- It uses PySide6 (Qt), which is only needed for the window: its requirements are in a separate file.
+- The operations run one by one in another thread, so the window does not freeze. While something is being saved the window is disabled, and closing it waits until it ends.
+- The inactivity time does not run during an operation, and includes the time the computer is suspended. The first key after the time is over closes the session instead of being used.
+- Only one secret can be visible. It is hidden when choosing another one, and when the window is minimized. On Wayland a program is not told that it has been minimized, so it is also hidden when the window stops being drawn.
+- The visible content cannot be selected, because on Linux that copies it to a second clipboard (the primary selection) which is never cleared.
+- Texts are never interpreted as HTML, and control characters are shown escaped.
+- There is one window for each data folder. A lock file, which the system releases if the program ends, decides which one is the first. The next ones ask it to show itself through a local socket that only the user can open.
+- An unexpected error is shown and closes the program, so it never continues in an unknown state.
+
 ### Clipboard
 
 - It is off by default (`--clipboard`), because other programs can read the clipboard.
@@ -156,12 +171,14 @@ The tests are in [`tests/`](../tests) and use a temporary folder instead of the 
 
 The clipboard tests use a virtual screen, never the real clipboard. They need `xclip` and `Xvfb` (`sudo apt install xclip xvfb`), and are skipped without them. GitHub Actions installs both.
 
+The window is tested without a screen, with the `offscreen` platform of Qt.
+
 Google Drive is replaced by a server in memory, but the Google client library is the real one.
 
 ## Possible improvements
 
 - Clipboard on WSL and on more Wayland desktops.
-- A graphical interface.
+- Complete the graphical interface.
 - Other cloud services, such as OneDrive.
 - Export and import a single container.
 - Choose where the data and the keys are stored.

@@ -62,6 +62,8 @@ python pycryptovault.py -u alice add-secret web
 python pycryptovault.py -u alice show-container web
 ```
 
+There is also a [graphical interface](docs/user-manual.md#graphical-interface), in development.
+
 The [user manual](docs/user-manual.md) explains every command, how to set up Google Drive and how to run the demo.
 
 ## How it protects your secrets

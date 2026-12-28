@@ -1,4 +1,9 @@
+import os
+
 import pytest
+
+# The tests never open real windows
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from vault_app import VaultFileManager
 

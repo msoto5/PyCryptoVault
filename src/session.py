@@ -37,3 +37,8 @@ def check_secret_name(name):
     """
     if not name.strip() or not name.isprintable():
         raise InvalidSecretNameError()
+
+def printable(text):
+    """Replaces the characters that could alter how the text is shown."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode()
+                   for c in text)

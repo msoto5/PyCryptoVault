@@ -449,8 +449,8 @@ class AuthSystem:
 
     USERNAME_VALID_CHARS = r'^(?![0-9])[\w-]+$'
     USERNAME_TIP_CONTAINS = [
-        "Username can only contain alphanumeric characters, '_', and '-",
-        "Username cannot start with a number",
+        "Only letters, numbers, '_' and '-'",
+        "It cannot start with a number",
     ]
     @classmethod
     def validate_username(cls, username: str) -> bool:
@@ -459,10 +459,10 @@ class AuthSystem:
     PASSWORD_MIN_LENGTH = 10
     SPECIAL_CHARS = r'[!@#$%^&*()_+[\]{};:\'",.<>?/`~]'
     PASSWORD_TIP_CONTAINS = [
-        f"Password minimun length is {PASSWORD_MIN_LENGTH} charachters",
-        f"Password must contain at least 1 lowercase letter, 1 uppercase letter"\
-        f", 1 digit, 1 special character ({SPECIAL_CHARS})",
-        f"Password is too similar to username"
+        f"At least {PASSWORD_MIN_LENGTH} characters",
+        "At least one lowercase letter, one uppercase letter, one digit and "
+        "one special character, such as ! @ # $ % & * ( ) _ . , ?",
+        "It cannot contain the username"
     ]
     @classmethod
     def validate_password(cls, password: str, username: str) -> bool:
