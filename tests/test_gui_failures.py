@@ -144,6 +144,22 @@ def test_window_ends_even_if_the_access_cannot_be_deleted(
     assert "PermissionError" in capsys.readouterr().err
 
 
+def test_window_ends_even_if_it_cannot_be_cleared(
+        window, other, monkeypatch, capsys):
+    open_web(window)
+    codes = []
+    window.closed.connect(codes.append)
+
+    def broken():
+        raise RuntimeError("broken")
+
+    with monkeypatch.context() as m:
+        m.setattr(window.vault_page, "clear", broken)
+        window.close()      # Without an exception, which Qt cannot handle
+    assert codes == [1] and window.vault.user is None and not window.isVisible()
+    assert "broken" in capsys.readouterr().err
+
+
 def test_error_while_closing_is_shown_at_the_end(
         app, vaults_dir, monkeypatch, tmp_path, capsys):  # noqa: F811
     shown = []

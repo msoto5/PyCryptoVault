@@ -601,16 +601,15 @@ class MainWindow(QMainWindow):
         Without a window, only close_error can tell what has failed.
         """
         self.monitor.stop()
-        try:
-            self.runner.stop()
-            self._logout()
-        except Exception as e:
-            traceback.print_exception(e)
-            self.exit_code = 1
-            self.close_error = e
-        finally:
-            self.system.allow_sleep()
-            self.closed.emit(self.exit_code)
+        for step in (self.vault_page.clear, self.runner.stop, self._logout):
+            try:
+                step()
+            except Exception as e:      # The others are still done
+                traceback.print_exception(e)
+                self.exit_code = 1
+                self.close_error = e
+        self.system.allow_sleep()
+        self.closed.emit(self.exit_code)
 
     ### Inactivity
     def _warn_inactivity(self, seconds):
@@ -696,7 +695,4 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         event.accept()
-        try:
-            self.vault_page.clear()
-        finally:
-            self.end()
+        self.end()
