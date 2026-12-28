@@ -137,6 +137,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - The menu closes after 3 failed logins, and sessions after 5 minutes without activity. The timer only runs while waiting for the user, so it never interrupts a save.
 - While waiting for the user, it checks every 2 seconds if the computer has been suspended, by comparing two clocks, or locked, by asking `systemd-logind` with `busctl`. The first answer after waking up is not used. It does not delay the suspension, so the keys may be saved to the disk when hibernating: encrypt the disk to avoid it.
 - `Ctrl+Z` is ignored during a session, because a stopped process does not run its timer, and `curses` draws the last screen again when it continues. `SIGSTOP` cannot be ignored.
+- `SIGTERM` and `SIGHUP`, which arrives when the terminal is closed, end the program at once if it is waiting for the user, or when the current operation ends. All the waits are inside `ending.while_waiting()`. A signal that arrives just before a wait starts would not be noticed until it ends, so another thread repeats it.
 - The limit of 3 attempts does not stop someone who has copied the files. PBKDF2 and a good password do.
 - Secrets are edited and deleted by comparing their content, not their position. If another session has changed the container, the wrong secret is not modified.
 
@@ -151,6 +152,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - When writing a secret, the visible field gives nothing to the clipboard of Qt, so selecting, dragging or `Ctrl+C` cannot leave a copy that is not cleared. Copying always uses `clipboard.py`. While the content is hidden, Qt does not allow copying it.
 - The dialogs stay open until the data has been saved. If it fails, what has been written is kept.
 - To restore a backup, it is downloaded first and the user is asked afterwards, with nothing running, so the inactivity time also counts while asking.
+- The access to Google Drive never outlives the session. Without a session, it is deleted when a restore from the login page fails or is canceled, and when the screen is locked.
 - Waiting for the browser can be canceled, and it is canceled when the computer is locked. The Google library does not support it, so PyCryptoVault connects to its local server to end the wait.
 - Texts are never interpreted as HTML, and control characters are shown escaped.
 - There is one window for each data folder. A lock file, which the system releases if the program ends, decides which one is the first. The next ones ask it to show itself through a local socket that only the user can open.

@@ -3,6 +3,7 @@ import sys
 import traceback
 
 try:
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 except ImportError as e:
     sys.exit(f"The graphical interface is not available: {e}\n"
@@ -40,11 +41,13 @@ def main():
         return 1
 
     window = MainWindow(PyCryptoVault())
-    window.closed.connect(app.exit)
+    # Queued, because a signal can close it before the application starts
+    window.closed.connect(app.exit, Qt.ConnectionType.QueuedConnection)
     instance.show_requested.connect(window.bring_to_front)
     sys.excepthook = error_handler(window)
-    for number in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(number, lambda *_: window.close())
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) != signal.SIG_IGN:      # For example, with nohup
+            signal.signal(number, lambda *_: window.close())
     window.show()
     code = app.exec()
     sys.excepthook = sys.__excepthook__

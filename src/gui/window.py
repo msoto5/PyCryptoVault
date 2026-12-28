@@ -36,6 +36,7 @@ class MainWindow(QMainWindow):
         self.close_when_idle = False
         self.lock_when_idle = ""
         self.focused = None
+        self.question = None        # The open one, if any
         self.exit_code = 0
         self.failing = False        # After an unexpected error
 
@@ -188,6 +189,7 @@ class MainWindow(QMainWindow):
     def _close_dialogs(self):
         """Closes everything but the window, without saving."""
         self.inactivity_warning = None
+        self.question = None
         for dialog in self.findChildren(SaveDialog):
             dialog.saving = False       # Otherwise it would stay open
         for dialog in self.findChildren(GoogleLoginDialog):
@@ -204,9 +206,18 @@ class MainWindow(QMainWindow):
             self.vault.cancel_google_login()
         elif self.monitor.active:
             self.end_session(message)
-        else:
+        elif not self.failing:      # Otherwise it is already closed
             self.login_page.clear_passwords()
             self.register_page.clear_passwords()
+            if self.question:
+                self.question.close()
+            self._forget_drive()
+
+    def _forget_drive(self):
+        """Without a session nobody will log out, for example after trying to
+        restore a backup from the login page."""
+        if not self.monitor.active:
+            self.runner.run(self._logout, lambda _: None, self.fail)
 
     def _logout(self):
         self.vault.logout()
@@ -314,17 +325,32 @@ class MainWindow(QMainWindow):
                   lambda: self.runner.run(action, lambda _: then(), failed))
 
     def _ask(self, accept, question, details, then, otherwise=None):
-        """Asks before something that cannot be undone. By default it cancels."""
+        """Asks before something that cannot be undone. By default it cancels.
+
+        Args:
+            then: What to do if the user accepts.
+            otherwise: What to do if not. It is not called if the question is
+                closed because the session ends.
+        """
         box = QMessageBox(QMessageBox.Icon.Warning, accept, question, parent=self)
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setInformativeText(details)
-        delete = box.addButton(accept, QMessageBox.ButtonRole.DestructiveRole)
+        accepted = box.addButton(accept, QMessageBox.ButtonRole.DestructiveRole)
         cancel = box.addButton(QMessageBox.StandardButton.Cancel)
         box.setDefaultButton(cancel)
         box.setEscapeButton(cancel)
-        delete.clicked.connect(lambda: then())
-        if otherwise:
-            cancel.clicked.connect(lambda: otherwise())
+
+        def answered(_):    # Also with Esc or the button to close the window
+            if self.question is not box:
+                return
+            self.question = None
+            if box.clickedButton() is accepted:
+                then()
+            elif otherwise:
+                otherwise()
+
+        self.question = box
+        box.finished.connect(answered)
         box.finished.connect(box.deleteLater)
         box.open()
 
@@ -358,6 +384,7 @@ class MainWindow(QMainWindow):
             self.statusBar().clearMessage()
             if not isinstance(error, LoginCanceledError):
                 self.show_error(error)
+            self._forget_drive()
 
         def done(result):
             self.statusBar().clearMessage()
@@ -418,9 +445,14 @@ class MainWindow(QMainWindow):
                 lambda: self.vault.restore_backup(backup),
                 lambda _: self.end_session(
                     "Backup restored successfully. Log in again."),
-                self.show_error)
+                failed)
+
+        def failed(error):
+            self.show_error(error)
+            self._forget_drive()
 
         if backup is None:
+            self._forget_drive()
             self.show_message(
                 "Google Drive", "The local data is the same as the backup. "
                 "Nothing to restore.", QMessageBox.Icon.Information)
@@ -434,7 +466,7 @@ class MainWindow(QMainWindow):
                       f"{text or backup.date}. Replace the data of ALL the local "
                       "users with the backup?",
                       "What is not in the backup will be lost. The session will "
-                      "be closed.", restore)
+                      "be closed.", restore, otherwise=self._forget_drive)
 
     ### Clipboard
     def copy_secret(self):

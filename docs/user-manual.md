@@ -149,7 +149,7 @@ Never commit `client_secrets.json` or `credentials.json`. Both are listed in `.g
 
 The first time, PyCryptoVault opens the browser to ask for access. It only asks for the `drive.file` permission, so it can only see the files it has created, never the rest of your Drive. While the OAuth app is in testing mode, Google asks you to log in again every 7 days.
 
-The access is saved in `src/credentials.json`. The menu and the window delete it when you log out. After using commands it stays there, so delete the file if you do not want to keep it.
+The access is saved in `src/credentials.json`. The menu and the window delete it when you log out, also if you close the terminal or the system asks the program to end. The window deletes it too if you try to restore a backup without logging in, and when the screen is locked. After using commands it stays there, so delete the file if you do not want to keep it.
 
 ### Backup and restore
 

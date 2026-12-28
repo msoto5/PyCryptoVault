@@ -1,8 +1,11 @@
 import argparse
 import curses
 import math
+import os
 import signal
 import sys
+import threading
+import time
 import unicodedata
 from contextlib import contextmanager, suppress
 from getpass import getpass
@@ -28,6 +31,87 @@ class SessionTimeout(Exception):
         super().__init__(f"Session closed {reason}.")
 
 watch = SessionWatch()
+
+class Terminated(BaseException):
+    """Raised when the system asks the program to end, as KeyboardInterrupt."""
+
+    def __init__(self, number):
+        super().__init__()
+        self.number = number
+
+class Ending:
+    """Ends the program when the system asks for it, but never during a save.
+
+    For example, closing the terminal sends SIGHUP.
+    """
+    SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+
+    def __init__(self):
+        self.requested = None       # The signal received
+        self.waiting = False        # Whether the program is waiting for the user
+        self.cancel = lambda: None  # Interrupts an operation that can take long
+
+    @contextmanager
+    def handled(self):
+        self.requested = None
+        previous = {number: signal.getsignal(number) for number in self.SIGNALS}
+        read, write = os.pipe()
+        os.set_blocking(write, False)
+        previous_fd = signal.set_wakeup_fd(write, warn_on_full_buffer=False)
+        thread = threading.Thread(target=self._insist, args=[read], daemon=True)
+        thread.start()
+        for number, handler in previous.items():
+            if handler != signal.SIG_IGN:       # For example, with nohup
+                signal.signal(number, self.receive)
+        try:
+            yield
+        finally:
+            for number, handler in previous.items():
+                signal.signal(number, handler)
+            signal.set_wakeup_fd(previous_fd)
+            os.close(write)
+            thread.join()
+
+    def _insist(self, fd):
+        """Repeats the signals until they are received, in another thread.
+
+        If a signal arrives just before the program starts to wait, Python
+        does not call receive until the wait ends, which can take minutes.
+        """
+        with open(fd, "rb", buffering=0) as signals:
+            while number := signals.read(1):
+                while number[0] in self.SIGNALS and not self.requested:
+                    time.sleep(0.1)
+                    if not self.requested:
+                        signal.pthread_kill(threading.main_thread().ident, number[0])
+
+    def receive(self, number, frame):
+        self.requested = number
+        if self.waiting:
+            raise Terminated(number)
+        self.cancel()
+
+    @contextmanager
+    def while_waiting(self):
+        """Everything that waits for the user must be inside."""
+        self.waiting = True
+        try:
+            if self.requested:      # During the last operation
+                raise Terminated(self.requested)
+            yield
+        finally:
+            self.waiting = False
+
+ending = Ending()
+
+def ask(prompt):
+    """Like input(), for when there is no session."""
+    with ending.while_waiting():
+        return input(prompt)
+
+def ask_password(prompt="Password: "):
+    with ending.while_waiting():
+        return getpass(prompt)
 
 def check_session(start, check_screen=True):
     """Raises SessionTimeout if the session must be closed.
@@ -77,7 +161,8 @@ def session_input(prompt):
     previous = signal.signal(signal.SIGALRM, check)
     signal.setitimer(signal.ITIMER_REAL, next_check(start))
     try:
-        answer = input(prompt)
+        with ending.while_waiting():
+            answer = input(prompt)
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
@@ -86,7 +171,8 @@ def session_input(prompt):
 
 def delete_credentials():
     if session.delete_credentials():
-        print("Credentials file deleted.")
+        with suppress(OSError):     # The terminal may have been closed
+            print("Credentials file deleted.")
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -368,7 +454,8 @@ def curses_read_key(window):
     while True:
         window.timeout(math.ceil(next_check(start) * 1000))
         try:
-            key = window.get_wch()
+            with ending.while_waiting():
+                key = window.get_wch()
         except curses.error:
             key = None
         # If there is a key, it may have just woken up
@@ -664,7 +751,7 @@ def register_user(vault: PyCryptoVault, username):
         print("Username already exists.")
         return
     
-    password = getpass("Password: ")
+    password = ask_password()
     is_password_valid = vault.is_password_valid(password, username)
     if not is_password_valid:
         print("Invalid password. Password requirements:")
@@ -672,7 +759,7 @@ def register_user(vault: PyCryptoVault, username):
             print(f"- {tip}")
         return
 
-    password_confirm = getpass("Confirm Password: ")
+    password_confirm = ask_password("Confirm Password: ")
     if password != password_confirm:
         print("Passwords do not match.")
         return
@@ -696,6 +783,7 @@ def run_pycryptovault(args, clipboard=None):
     )
         
     vault = PyCryptoVault()
+    ending.cancel = vault.cancel_google_login
     logging.debug("PyCryptoVault initialized")
     logging.debug("Command line arguments: %s", args)
 
@@ -706,7 +794,7 @@ def run_pycryptovault(args, clipboard=None):
         return
 
     if not args.user:
-        username = input("Username: ")
+        username = ask("Username: ")
     else:
         username = args.user
 
@@ -714,7 +802,7 @@ def run_pycryptovault(args, clipboard=None):
         register_user(vault, username)
         return
 
-    password = getpass("Password: ")
+    password = ask_password()
     with no_suspension():
         run_session(args, vault, username, password, clipboard)
 
@@ -748,6 +836,7 @@ def run_session(args, vault: PyCryptoVault, username, password, clipboard=None):
 
 def start_terminal_ui(clipboard=None):
     vault = PyCryptoVault()
+    ending.cancel = vault.cancel_google_login
     menu_start(vault, clipboard)
 
 def menu_start(vault: PyCryptoVault, clipboard=None):
@@ -758,11 +847,11 @@ def menu_start(vault: PyCryptoVault, clipboard=None):
         print("1. Login")
         print("2. Register")
         print("3. Exit")
-        choice = input("Select an option: ")
+        choice = ask("Select an option: ")
 
         if choice == "1":
-            username = input("Username: ")
-            password = getpass("Password: ")
+            username = ask("Username: ")
+            password = ask_password()
             try:
                 vault.login(username, password)
             except AuthException as e:
@@ -777,8 +866,8 @@ def menu_start(vault: PyCryptoVault, clipboard=None):
                 vault.logout()
                 continue
         elif choice == "2":
-            username = input("Username: ")
-            password = getpass("Password: ")
+            username = ask("Username: ")
+            password = ask_password()
             try:
                 vault.register(username, password)
             except (AuthException, SaveError, VaultBusyError) as e:
@@ -867,7 +956,10 @@ def run_menu_option(option, vault: PyCryptoVault, clipboard=None):
 
 def main():
     args = parse_args()
+    with ending.handled():
+        run(args)
 
+def run(args):
     try:
         clipboard = Clipboard() if args.clipboard else None
     except ClipboardError as e:
@@ -882,6 +974,9 @@ def main():
     except (KeyboardInterrupt, EOFError):
         print("\nInterrupted. Exiting safely.")
         delete_credentials()
+    except Terminated as e:
+        delete_credentials()
+        sys.exit(128 + e.number)    # As if the signal had ended it
     except VaultBusyError as e:     # Before login there is nothing else to do
         print("Error:", e)
     except Exception:

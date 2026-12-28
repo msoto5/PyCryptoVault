@@ -5,6 +5,7 @@ import select
 import shutil
 import signal
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -50,18 +51,29 @@ class Terminal:
     def write(self, text):
         os.write(self.fd, text.encode())
 
+    def wait_for_end(self, seconds=10):
+        """Returns the exit code."""
+        end = time.monotonic() + seconds
+        while (result := os.waitpid(self.pid, os.WNOHANG)) == (0, 0):
+            assert time.monotonic() < end, f"It has not ended: {self.output!r}"
+            if self.fd is None:
+                time.sleep(0.05)
+            else:
+                self.read(0.05)
+        self.pid = None
+        return os.waitstatus_to_exitcode(result[1])
+
+    def hang_up(self):
+        """Closes the terminal. The system tells the programs inside."""
+        os.close(self.fd)
+        self.fd = None
+
     def close(self):
-        for number in (signal.SIGCONT, signal.SIGKILL):
-            try:
-                os.killpg(os.tcgetpgrp(self.fd), number)
-            except OSError:
-                pass
-        try:
+        if self.fd is not None:
+            self.hang_up()
+        if self.pid is not None:
             os.kill(self.pid, signal.SIGKILL)
             os.waitpid(self.pid, 0)
-        except (ProcessLookupError, ChildProcessError):
-            pass
-        os.close(self.fd)
 
 
 @pytest.fixture
@@ -128,3 +140,119 @@ def test_ctrl_z_works_again_after_the_session(vaults_dir, monkeypatch):
     pycryptovault.menu_user(vault)
     assert during == [signal.SIG_IGN]
     assert signal.getsignal(signal.SIGTSTP) == before
+
+
+### Asked to end by the system
+SIGNALS = [signal.SIGTERM, signal.SIGHUP]
+
+
+def run_program(terminal, project, before="", timeout=300, command=""):
+    (project / "src" / "run.py").write_text(program(timeout, command, before))
+    return terminal(sys.executable, "run.py", cwd=project / "src")
+
+
+def log_in(client):
+    client.wait_for("Select an option:")
+    client.write("1\n")
+    client.wait_for("Username:")
+    client.write(USER + "\n")
+    client.wait_for("Password:")
+    client.write(PASSWORD + "\n")
+    client.wait_for("Logout and exit")
+    client.wait_for("Select an option:")
+
+
+
+@pytest.mark.parametrize("number", SIGNALS)
+@pytest.mark.parametrize("place", ["menu", "screen", "password"])
+def test_signal_while_waiting_ends_at_once(project, terminal, number, place):
+    client = run_program(terminal, project)
+    if place == "password":
+        client.wait_for("Select an option:")
+        client.write("1\n")
+        client.wait_for("Username:")
+        client.write(USER + "\n")
+        client.wait_for("Password:")
+    else:
+        log_in(client)
+    if place == "screen":
+        client.write("3\n")
+        client.wait_for("name:")
+        client.write("prueba\n")
+        client.wait_for("show/hide")
+    os.kill(client.pid, number)
+    assert client.wait_for_end(seconds=5) == 128 + number
+    assert not (project / "src" / "credentials.json").exists()
+
+
+@pytest.mark.parametrize("number", SIGNALS)
+def test_signal_while_saving_waits_until_it_ends(project, terminal, number):
+    slow = ("import time, vault_app; replace = vault_app.os.replace; "
+            "vault_app.os.replace = lambda *a: (print('saving', flush=True), "
+            "time.sleep(1), replace(*a), print('saved', flush=True))")
+    client = run_program(terminal, project, before=slow)
+    log_in(client)
+    client.write("2\n")
+    client.wait_for("container name:")
+    client.write("new\n")
+    client.wait_for("saving")
+    os.kill(client.pid, number)
+    client.wait_for("saved")
+    client.wait_for("saved")    # The container and the index
+    assert client.wait_for_end() == 128 + number
+    assert not (project / "src" / "credentials.json").exists()
+    folder = project / ".pycryptovault" / "vaults"
+    assert not list(folder.rglob(".tmp-*"))
+    assert len([p for p in (folder / USER).iterdir() if len(p.name) == 36]) == 2
+
+
+def test_closing_the_terminal_ends_the_session(project, terminal):
+    client = run_program(terminal, project)
+    log_in(client)
+    client.hang_up()
+    client.wait_for_end()
+    assert not (project / "src" / "credentials.json").exists()
+
+
+def test_signal_while_waiting_for_the_browser(project, terminal):
+    """The login can take minutes, and nothing is being saved."""
+    (project / "src" / "credentials.json").unlink()
+    (project / "src" / "client_secrets.json").write_text(
+        '{"installed": {"client_id": "test", "client_secret": "test", '
+        '"auth_uri": "https://localhost", "token_uri": "https://localhost"}}')
+    browser = ("import webbrowser; webbrowser.get = lambda *a: type('B', (), {"
+               "'open': lambda *a, **k: print('opened', flush=True)})()")
+    client = run_program(terminal, project, before=browser)
+    log_in(client)
+    client.write("6\n")
+    client.wait_for("opened")
+    os.kill(client.pid, signal.SIGTERM)
+    assert client.wait_for_end() == 128 + signal.SIGTERM
+
+
+def test_ignored_hangup_is_still_ignored(monkeypatch):
+    """For example, with nohup."""
+    before = signal.getsignal(signal.SIGTERM)
+    previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        with pycryptovault.ending.handled():
+            assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+            assert signal.getsignal(signal.SIGTERM) == pycryptovault.ending.receive
+        assert signal.getsignal(signal.SIGTERM) == before
+    finally:
+        signal.signal(signal.SIGHUP, previous)
+
+
+@pytest.mark.parametrize("number", SIGNALS)
+def test_signal_closes_the_window(project, terminal, number, monkeypatch):
+    with tempfile.TemporaryDirectory(dir="/tmp") as folder:     # For the socket
+        monkeypatch.setenv("XDG_RUNTIME_DIR", folder)
+        client = terminal(
+            sys.executable, "-c",
+            "import sys, pycryptovault_gui as p, gui.window as w; "
+            "w.MainWindow.showEvent = lambda *a: print('open', flush=True); "
+            "sys.exit(p.main())", cwd=project / "src")
+        client.wait_for("open")
+        os.kill(client.pid, number)
+        assert client.wait_for_end() == 0
+    assert not (project / "src" / "credentials.json").exists()

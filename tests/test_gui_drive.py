@@ -13,7 +13,7 @@ from test_backup import drive, google, google_files, no_network  # noqa: F401
 from test_gui import (PASSWORD, USER, app, clock, fill, in_page, login,  # noqa: F401
                       message, open_web, other, wait, window)
 from test_gui_editing import click
-from vault_app import DeletionError
+from vault_app import DeletionError, PyCryptoVault
 
 
 def choose(button, text):
@@ -235,3 +235,59 @@ def test_failed_deletion_is_reported(other, vaults_dir, monkeypatch):
         other.delete_user()
     assert not (vaults_dir / USER).exists()
     assert DeletionError in USER_ERRORS
+
+
+### The access to Google Drive never outlives the session
+@pytest.fixture
+def new_computer(window, google_files, monkeypatch):  # noqa: F811
+    """The login page of a computer without data, with a saved access."""
+    window.show_login()
+    wait(window.login_page.restore_button.isVisible)
+    (google_files / "credentials.json").write_text("access")
+    return google_files / "credentials.json"
+
+
+def no_access(window, credentials):
+    return (not window.runner.busy and not credentials.exists()
+            and not window.vault.is_google_drive_linked())
+
+
+def test_failed_restore_without_a_session_forgets_the_access(
+        window, drive, new_computer):  # noqa: F811
+    window.login_page.restore_button.click()
+    wait(lambda: message(window))
+    assert "No backup found" in message(window).text()
+    wait(lambda: no_access(window, new_computer))
+
+
+def test_canceled_restore_without_a_session_forgets_the_access(
+        window, drive, new_computer, vaults_dir):  # noqa: F811
+    source = PyCryptoVault()
+    source.register(USER, PASSWORD)
+    source.backup_to_google_drive()
+    source.create_container("new")      # Created after the window was opened
+    window.login_page.restore_button.click()
+    wait(lambda: message(window))
+    click(window, "Cancel")
+    wait(lambda: no_access(window, new_computer))
+    assert len(source.list_containers()) == 1
+
+
+def test_lock_without_a_session_forgets_the_access(
+        window, drive, new_computer):  # noqa: F811
+    window.vault.link_google_drive()
+    window.system.locked.emit()
+    wait(lambda: no_access(window, new_computer))
+    assert in_page(window, window.login_page) and not message(window)
+
+
+def test_lock_without_a_session_closes_the_question(
+        window, drive, new_computer, vaults_dir):  # noqa: F811
+    source = PyCryptoVault()
+    source.register(USER, PASSWORD)
+    source.backup_to_google_drive()
+    source.create_container("new")
+    window.login_page.restore_button.click()
+    wait(lambda: message(window))
+    window.system.locked.emit()
+    wait(lambda: not message(window) and no_access(window, new_computer))
