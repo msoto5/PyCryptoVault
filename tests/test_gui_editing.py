@@ -325,3 +325,18 @@ def test_selecting_text_does_not_copy_it():
     finally:
         server.terminate()
         server.wait()
+
+
+@pytest.mark.parametrize("focus", ["name", "save_button"])
+def test_failed_save_gives_the_focus_back(window, other, focus):
+    """If it went to Cancel, Enter would close the dialog instead of saving."""
+    login(window)
+    window.vault_page.new_container_button.click()
+    form = dialog(window)
+    getattr(form, focus).setFocus()
+    save(window)
+    assert window.runner.busy
+    wait(lambda: not window.runner.busy)
+    assert "cannot be empty" in form.message.text()
+    assert form.focusWidget() is getattr(form, focus)
+    assert form.save_button.isDefault()

@@ -19,6 +19,7 @@ class SaveDialog(QDialog):
     def __init__(self, title, parent=None):
         super().__init__(parent, windowTitle=title)
         self.saving = False
+        self._focused = None    # When it started to save
         self.setMinimumWidth(440)
         self.form = QFormLayout()
         self.message = Banner()
@@ -46,12 +47,15 @@ class SaveDialog(QDialog):
             self.show_error(e)
             return
         self.saving = True
+        self._focused = self.focusWidget()
         self.setEnabled(False)
         self.submitted.emit(data)
 
     def show_error(self, error):
         self.saving = False
         self.setEnabled(True)
+        if self._focused:       # Disabling it may have moved the focus to Cancel
+            self._focused.setFocus()
         self.message.show_text(str(error), error=True)
         self.adjustSize()
 
