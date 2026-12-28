@@ -262,3 +262,13 @@ def test_interrupted_registration_is_replaced(vaults_dir):
     PyCryptoVault().login(USER, PASSWORD)
     assert b"old" not in snapshot(vaults_dir).values()
     assert not list(vaults_dir.parent.glob(".register-*"))
+
+
+### Names
+def test_id_is_found_before_a_container_with_that_name(vault):
+    container = vault.list_containers("prueba")
+    other = vault.create_container(container.id)
+    assert vault.list_containers(container.id).id == container.id
+    vault.delete_container_search(container.id)
+    assert [c.id for c in vault.list_containers()] == [other.id]
+    assert vault.list_containers(other.name).id == other.id

@@ -25,7 +25,7 @@ If `-u` is not given, commands ask for the username. All of them ask for the pas
 | `load-backup-from-google-drive` | 8 | Restore the backup |
 | `delete-user [--yes]` | 9 | Delete the user and all their containers |
 
-`<search>` is the name or the ID of a container. `--yes` skips the confirmation, for use in scripts.
+`<search>` is the name or the ID of a container. If the name of a container is the ID of another one, the ID has priority. `--yes` skips the confirmation, for use in scripts.
 
 ## Users and sessions
 
