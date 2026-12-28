@@ -10,7 +10,8 @@ from PySide6.QtTest import QTest
 import vault_app
 from gui.dialogs import GoogleLoginDialog
 from session import USER_ERRORS
-from test_backup import drive, google, google_files, no_network  # noqa: F401
+from test_backup import (drive, google, google_files, no_network,  # noqa: F401
+                         undeletable)
 from test_gui import (PASSWORD, USER, app, clock, fill, in_page, login,  # noqa: F401
                       message, open_web, other, wait, window)
 from test_gui_editing import click
@@ -387,3 +388,18 @@ def test_lock_without_a_session_closes_the_question(
     wait(lambda: message(window))
     window.system.locked.emit()
     wait(lambda: not message(window) and no_access(window, new_computer))
+
+
+def test_old_data_left_after_restoring_ends_the_session(
+        window, other, drive, vaults_dir, undeletable):  # noqa: F811
+    other.upload_backup()
+    page = open_web(window)
+    other.create_container("new")
+    choose(page.drive_button, "Restore")
+    wait(lambda: message(window))
+    click(window, "Replace")
+    wait(lambda: in_page(window, window.login_page))
+    folder, = vaults_dir.parent.glob(".restore-*")
+    text = window.login_page.message.text()
+    assert "restored" in text and str(folder) in text
+    assert window.vault.user is None and not message(window)

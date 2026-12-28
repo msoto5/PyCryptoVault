@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QMessageBox,
                                QProgressBar, QStackedWidget)
 
 import session
-from backup import BackupError, LoginCanceledError
+from backup import BackupError, LoginCanceledError, OldDataLeftError
 from clipboard import MAX_SECONDS, Clipboard, ClipboardError
 from gui.dialogs import (ContainerDialog, GoogleLoginDialog, SaveDialog,
                          SecretDialog)
@@ -494,6 +494,9 @@ class MainWindow(QMainWindow):
                 failed)
 
         def failed(error):
+            if isinstance(error, OldDataLeftError):
+                self.end_session(f"{error} Log in again.")
+                return
             self.show_error(error)
             self._forget_drive()
 

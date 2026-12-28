@@ -53,6 +53,15 @@ class LoginCanceledError(BackupError):
         super().__init__("Google login was canceled.")
 
 
+class OldDataLeftError(BackupError):
+    """Raised when the backup has been restored, but the data that it has
+    replaced could not be deleted. The session must end."""
+
+    def __init__(self, folder, error):
+        super().__init__("The backup has been restored, but the encrypted files "
+                         f"that it has replaced are still in {folder}: {error}.")
+
+
 @contextmanager
 def _explain_errors():
     """Turns the errors of the Google libraries into BackupError."""
@@ -306,7 +315,12 @@ class BackupManager:
         return DownloadedBackup(backup["modifiedTime"], files, local_files)
 
     def restore_backup(self, backup: DownloadedBackup):
-        """Replaces the local data, unless it has changed since the download."""
+        """Replaces the local data, unless it has changed since the download.
+
+        Raises:
+            OldDataLeftError: If it has been replaced, but the old one is still
+                on the disk.
+        """
         try:
             with data_lock(self.data_dir):
                 # Another session may have saved something in the meantime
@@ -457,4 +471,7 @@ class BackupManager:
                 os.rename(old_dir, self.data_dir)
             shutil.rmtree(temp_dir, ignore_errors=True)
             raise
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        try:
+            shutil.rmtree(temp_dir)
+        except OSError as e:
+            raise OldDataLeftError(temp_dir, e) from e

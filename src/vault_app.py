@@ -9,7 +9,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import serialization
 
 from cipher import CryptoManager
-from backup import BackupManager
+from backup import BackupManager, OldDataLeftError
 from locking import data_lock
 from models import Secret, ContainerInfo, ContainerManager, SecretNotFoundError
 
@@ -737,7 +737,11 @@ class PyCryptoVault:
 
     def restore_backup(self, backup):
         """Restores the data of all the users, which ends the session."""
-        self.__get_backup_manager().restore_backup(backup)
+        try:
+            self.__get_backup_manager().restore_backup(backup)
+        except OldDataLeftError:
+            self.logout()
+            raise
         self.logout()
 
     def load_backup_from_google_drive(self, confirm):
@@ -746,7 +750,11 @@ class PyCryptoVault:
         The session ends if the data is replaced, because the keys in memory
         may not be valid for the restored files.
         """
-        result = self.__get_backup_manager().load_backup(confirm)
+        try:
+            result = self.__get_backup_manager().load_backup(confirm)
+        except OldDataLeftError:
+            self.logout()
+            raise
         if result == "restored":
             self.logout()
         return result

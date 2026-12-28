@@ -177,7 +177,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - Only the `drive.file` permission is requested: the application cannot see the rest of the Drive.
 - When restoring, file names that could leave the data folder are rejected. So are backups that are too large, compressed or with repeated files, which PyCryptoVault never creates, and those without the files that each user needs to log in. All of it is checked before replacing anything. For the same reason, local data that could not be restored is not uploaded.
 - Folders with only `.keys`, left by an interrupted registration of a previous version, are not included in the backup and are ignored when restoring.
-- The new data is written apart and swapped at the end, so an error keeps the current data.
+- The new data is written apart and swapped at the end, so an error keeps the current data. If the replaced data cannot be deleted, the error says in which folder it is, and the session ends as usual.
 - The session ends after restoring, because the keys in memory may not match the restored files.
 - On a computer without data, the backup can be restored without a PyCryptoVault login, because there are no users yet.
 - Someone with access to the Google account can see the user names and the number of containers, or replace the backup with an old one. To read the secrets they would have to guess the PyCryptoVault password.

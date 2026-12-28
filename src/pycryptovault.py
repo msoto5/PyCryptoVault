@@ -11,7 +11,7 @@ from contextlib import contextmanager, suppress
 from getpass import getpass
 import logging
 import session
-from backup import BackupError
+from backup import BackupError, OldDataLeftError
 from clipboard import MAX_SECONDS, Clipboard, ClipboardError
 from locking import VaultBusyError
 from passwords import (CHARACTER_SETS, DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH,
@@ -369,6 +369,9 @@ def restore_backup(vault: PyCryptoVault):
     """
     try:
         result = vault.load_backup_from_google_drive(confirm_restore)
+    except OldDataLeftError as e:
+        print("Warning:", e, "Please login again.")
+        return True
     except BackupError as e:
         print("Error:", e)
         return False
@@ -733,11 +736,11 @@ def show_container(vault: PyCryptoVault, search, print_secrets=False,
     secrets = vault.show_container(container.id)   # Fails now if it cannot be opened
     if print_secrets:
         print(f"Secrets in container '{container.name}':")
+        # Scripts need the exact content, but it could alter a terminal
+        show = printable if sys.stdout.isatty() else str
         for secret in secrets:
             print("-", show(str(secret)))
     elif not secrets:
-        # Scripts need the exact content, but it could alter a terminal
-        show = printable if sys.stdout.isatty() else str
         print(f"Container '{container.name}' has no secrets.")
     elif not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("Error: secrets are only shown in an interactive terminal. "
@@ -981,10 +984,10 @@ def run_menu_option(option, vault: PyCryptoVault, clipboard=None):
     return True
 
 def main():
+    session.protect_memory()
     args = parse_args()
     with ending.handled():
         run(args)
-    session.protect_memory()
 
 def run(args):
     try:

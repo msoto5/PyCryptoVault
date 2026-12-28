@@ -2,6 +2,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 import stat
 import threading
@@ -545,3 +546,33 @@ def test_client_secrets_problems_are_explained(google_files, vaults_dir, capsys)
     (google_files / "client.json").write_text("{}")
     with pytest.raises(DriveNotConfiguredError):
         BackupManager("").link_account()
+
+
+### Old data that cannot be deleted after restoring
+@pytest.fixture
+def undeletable(monkeypatch):
+    rmtree = shutil.rmtree
+
+    def fail(path, ignore_errors=False, **kwargs):
+        if not ignore_errors:
+            raise OSError("read-only")
+
+    monkeypatch.setattr(backup.shutil, "rmtree", fail)
+    yield
+    monkeypatch.setattr(backup.shutil, "rmtree", rmtree)
+
+
+def test_old_data_left_after_restoring_is_reported(
+        vault, drive, vaults_dir, undeletable, monkeypatch, capsys):
+    vault.upload_backup()
+    vault.create_container("nuevo")
+    answers = ["8", "y"]
+    monkeypatch.setattr("builtins.input", lambda prompt: answers.pop(0))
+    pycryptovault.menu_user(vault)
+    output = capsys.readouterr().out
+    folder, = vaults_dir.parent.glob(".restore-*")
+    assert "restored" in output and str(folder) in output and "Error" not in output
+    assert "login again" in output and not answers
+    assert vault.user is None
+    vault.login(USER, PASSWORD)
+    assert [c.name for c in vault.list_containers()] == ["correo"]
