@@ -218,6 +218,25 @@ def test_damaged_user_can_be_deleted(window, other, vaults_dir, clock, answer): 
     assert not window.monitor.active
 
 
+@pytest.mark.parametrize("leave", ["close button", "Esc", "lock"])
+def test_leaving_the_question_of_a_damaged_user_closes_the_session(
+        window, other, vaults_dir, leave):
+    (vaults_dir / USER / "main").write_bytes(b"")
+    fill(window.login_page, USER, PASSWORD)
+    wait(lambda: message(window) and not window.runner.busy)
+    if leave == "close button":
+        message(window).close()
+    elif leave == "Esc":
+        QTest.keyClick(message(window), Qt.Key.Key_Escape)
+    else:
+        window.system.locked.emit()
+    wait(lambda: window.vault.user is None and not window.runner.busy)
+    assert not message(window) and not window.monitor.active
+    assert ("locked" if leave == "lock" else "damaged") in (
+        window.login_page.message.text())
+    assert (vaults_dir / USER).exists()
+
+
 def test_failed_deletion_is_reported(other, vaults_dir, monkeypatch):
     rename = os.rename
 
