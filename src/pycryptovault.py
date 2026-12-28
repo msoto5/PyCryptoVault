@@ -10,11 +10,13 @@ from getpass import getpass
 import logging
 from backup import BackupError, CREDENTIALS_PATH
 from clipboard import MAX_SECONDS, Clipboard, ClipboardError
+from locking import VaultBusyError
 from models import (ContainerNotFoundError, InvalidContainerNameError,
                     InvalidSecretNameError, SecretNotFoundError)
 from passwords import (CHARACTER_SETS, DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH,
                        PasswordOptionsError, generate_password)
-from vault_app import PyCryptoVault, AuthSystem, AuthException, FileCorruptedException
+from vault_app import (PyCryptoVault, AuthSystem, AuthException,
+                       FileCorruptedException, UserDeletedError)
 
 SESSION_TIMEOUT = 300   # Seconds without activity
 MAX_LOGIN_ATTEMPTS = 3
@@ -22,7 +24,8 @@ MAX_LOGIN_ATTEMPTS = 3
 # Errors that are explained to the user without ending the program
 USER_ERRORS = (ContainerNotFoundError, InvalidContainerNameError,
                InvalidSecretNameError, SecretNotFoundError,
-               PasswordOptionsError, FileCorruptedException)
+               PasswordOptionsError, FileCorruptedException, UserDeletedError,
+               VaultBusyError)
 
 class SessionTimeout(Exception):
     """Raised when the user has been inactive for too long."""
@@ -694,8 +697,8 @@ def run_pycryptovault(args, clipboard=None):
             print("Warning:", e)
             try:
                 delete_user(vault, skip_confirm=args.yes)
-            except SessionTimeout as timeout:
-                print("Error:", timeout)
+            except USER_ERRORS + (SessionTimeout,) as error:
+                print("Error:", error)
         else:
             print("Error:", e)
         return
@@ -731,7 +734,7 @@ def menu_start(vault: PyCryptoVault, clipboard=None):
                     print("Too many failed attempts. Closing PyCryptoVault.")
                     return
                 continue
-            except FileCorruptedException as e:
+            except (FileCorruptedException, VaultBusyError) as e:
                 print("Login failed:", e)
                 vault.logout()
                 continue
@@ -740,7 +743,7 @@ def menu_start(vault: PyCryptoVault, clipboard=None):
             password = getpass("Password: ")
             try:
                 vault.register(username, password)
-            except AuthException as e:
+            except (AuthException, VaultBusyError) as e:
                 print("Registration failed:", e)
                 continue
         elif choice == "3":
@@ -773,6 +776,9 @@ def menu_user(vault: PyCryptoVault, clipboard=None):
             try:
                 if not run_menu_option(option, vault, clipboard):
                     return
+            except UserDeletedError as e:
+                print("Error:", e, "The session has been closed.")
+                return
             except USER_ERRORS as e:
                 print("Error:", e)
     except SessionTimeout as e:
@@ -836,6 +842,8 @@ def main():
     except (KeyboardInterrupt, EOFError):
         print("\nInterrupted. Exiting safely.")
         delete_credentials()
+    except VaultBusyError as e:     # Before login there is nothing else to do
+        print("Error:", e)
     except Exception:
         delete_credentials()
         raise

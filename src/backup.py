@@ -17,6 +17,8 @@ from googleapiclient.errors import Error as GoogleApiError, HttpError
 from googleapiclient.http import MediaIoBaseUpload
 from oauthlib.oauth2 import OAuth2Error
 
+from locking import data_lock
+
 _SRC_DIR = os.path.dirname(os.path.abspath(__file__))
 CLIENT_SECRETS_PATH = os.path.join(_SRC_DIR, "client_secrets.json")
 CREDENTIALS_PATH = os.path.join(_SRC_DIR, "credentials.json")
@@ -193,7 +195,12 @@ class BackupManager:
             return "canceled"
 
         try:
-            self._replace_local_files(files)
+            with data_lock(self.data_dir):
+                # Another session may have saved something in the meantime
+                if self._walk_local_files() != local_files:
+                    raise BackupError("The local data has changed meanwhile. "
+                                      "Nothing has been restored. Try again.")
+                self._replace_local_files(files)
         except OSError as e:
             raise BackupError(f"Could not restore the backup: {e}") from e
         return "restored"
@@ -237,6 +244,11 @@ class BackupManager:
         return bool(self._read_local_files())
 
     def _read_local_files(self) -> dict[str, bytes]:
+        with data_lock(self.data_dir):
+            return self._walk_local_files()
+
+    def _walk_local_files(self) -> dict[str, bytes]:
+        """The data must be locked."""
         files = {}
         for folder, _, names in os.walk(self.data_dir):
             for name in names:
@@ -250,7 +262,7 @@ class BackupManager:
 
     def _replace_local_files(self, files: dict[str, bytes]):
         """Writes the new data in another folder and then swaps them, so the
-        current data is kept if anything fails."""
+        current data is kept if anything fails. The data must be locked."""
         parent = os.path.dirname(self.data_dir)
         os.makedirs(parent, mode=0o700, exist_ok=True)
         # mkdtemp creates the folder with permissions 0700

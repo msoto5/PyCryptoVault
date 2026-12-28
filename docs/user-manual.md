@@ -35,6 +35,12 @@ If `-u` is not given, commands ask for the username. All of them ask for the pas
 - In the menu, the session closes after 5 minutes without activity. The program closes after 3 failed logins.
 - To leave, use **Logout** to return to the start menu, or **Logout and exit**. `Ctrl+C` also exits safely.
 
+### Several sessions at the same time
+
+The same user can have several sessions open, for example in two terminals. If a secret has been changed or deleted in another session, PyCryptoVault shows an error instead of overwriting it. If the user has been deleted, the session closes.
+
+Do not keep the data in a network folder or in one synchronized between computers: there PyCryptoVault cannot protect it from simultaneous changes.
+
 ## Containers and secrets
 
 If you create a container with a name that already exists, PyCryptoVault adds `_2` to the new one.

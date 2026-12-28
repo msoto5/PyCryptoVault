@@ -4,11 +4,13 @@ import os, shutil
 import json
 import logging
 import tempfile
+from contextlib import contextmanager
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import serialization
 
 from cipher import CryptoManager
 from backup import BackupManager
+from locking import data_lock
 from models import Secret, ContainerInfo, ContainerManager, SecretNotFoundError
 
 class FileCorruptedException(Exception):
@@ -20,6 +22,12 @@ class FileCorruptedException(Exception):
     def __init__(self, message="File corrupted"):
         self.message = message
         super().__init__(self.message)
+
+class UserDeletedError(Exception):
+    """Raised when another session has deleted the user."""
+
+    def __init__(self):
+        super().__init__("The data of this user has been deleted.")
 
 class VaultFileManager:
     """Manages file operations for PyCryptoVault.
@@ -402,12 +410,16 @@ class AuthSystem:
             username, sym_key, c_manager)
         keys_encrypted = VaultFileManager.encrypt_key(username, private_key, sym_key)
 
-        VaultFileManager.init_user_dir(username=username,
-                                    salt=salt,
-                                    pem_private_key=pem_private_key,
-                                    pem_public_key=pem_public_key,
-                                    c_manager_enc=c_manager_encrypted,
-                                    keys_enc=keys_encrypted)
+        with data_lock(VaultFileManager.DATA_PATH):
+            # Another session may have registered it while creating the keys
+            if cls.user_exists(username):
+                raise AuthException("User already exists")
+            VaultFileManager.init_user_dir(username=username,
+                                        salt=salt,
+                                        pem_private_key=pem_private_key,
+                                        pem_public_key=pem_public_key,
+                                        c_manager_enc=c_manager_encrypted,
+                                        keys_enc=keys_encrypted)
 
         return User(username, sym_key, private_key), c_manager
         
@@ -416,19 +428,23 @@ class AuthSystem:
         # Check valid data
         if not cls.validate_username(username):
             raise AuthException("Invalid username, or corrupted directory")
-        if not cls.user_exists(username):
-            raise AuthException("User does not exist")
-        
-        salt = VaultFileManager.read_salt(username)
-        try:
-            password_key = CryptoManager.derive_key(password, salt)
-            private_key = VaultFileManager.read_private_key(username, password_key)
-        except FileNotFoundError as e:
-            raise e
-        except Exception:
-            raise AuthException("Password is incorrect")
-        
-        sym_key = VaultFileManager.read_key_file(username, private_key)
+
+        with data_lock(VaultFileManager.DATA_PATH):
+            if not cls.user_exists(username):
+                raise AuthException("User does not exist")
+            salt = VaultFileManager.read_salt(username)
+
+        # Slow on purpose, so other sessions do not have to wait for it
+        password_key = CryptoManager.derive_key(password, salt)
+
+        with data_lock(VaultFileManager.DATA_PATH):
+            if not cls.user_exists(username):
+                raise AuthException("User does not exist")
+            try:
+                private_key = VaultFileManager.read_private_key(username, password_key)
+            except Exception:
+                raise AuthException("Password is incorrect")
+            sym_key = VaultFileManager.read_key_file(username, private_key)
         return User(username, sym_key, private_key)
 
     USERNAME_VALID_CHARS = r'^(?![0-9])[\w-]+$'
@@ -480,13 +496,30 @@ class PyCryptoVault:
         self.c_manager = None
         self.backup_manager = None
 
-    def __load_env(self, force=False):
+    @contextmanager
+    def __open_index(self):
+        """Locks the data and reads the index of containers again.
+
+        Another session may have changed it. Saving an old copy would lose the
+        keys of the containers created meanwhile.
+        """
         if not self.user:
             raise AuthException('User must be log in.')
-        if force or not self.c_manager:
-            self.c_manager = VaultFileManager.read_main_file(
-                username=self.user.username,
-                sym_key=self.user.key)
+        with data_lock(VaultFileManager.DATA_PATH):
+            try:
+                self.c_manager = VaultFileManager.read_main_file(
+                    username=self.user.username,
+                    sym_key=self.user.key)
+            except FileNotFoundError:
+                raise UserDeletedError() from None
+            yield
+
+    def __save_index(self):
+        VaultFileManager.update_main_file(
+            username=self.user.username,
+            sym_key=self.user.key,
+            c_manager=self.c_manager
+        )
 
     ### Auth functions
     def is_username_valid(self, username, is_a_new_user=False):
@@ -509,10 +542,12 @@ class PyCryptoVault:
     def login(self, username, password):
         logging.debug("PyCryptoVault logging in user %s", username)
         self.user = AuthSystem.login(username, password)
-        self.c_manager = VaultFileManager.read_main_file(
-            username=self.user.username,
-            sym_key=self.user.key
-        )
+        try:
+            with self.__open_index():
+                pass
+        except UserDeletedError:
+            self.logout()
+            raise AuthException("User does not exist") from None
 
     def logout(self):
         """Forgets the user, their keys and the linked Drive account."""
@@ -522,61 +557,46 @@ class PyCryptoVault:
 
     ### USER MENU
     def list_containers(self, search=None):
-        self.__load_env()
-        if search:
-            return self.c_manager.list_container_search(search)
-        return self.c_manager.list_containers()
+        with self.__open_index():
+            if search:
+                return self.c_manager.list_container_search(search)
+            return self.c_manager.list_containers()
 
     def create_container(self, name):
-        self.__load_env()
-
         key = CryptoManager.generate_key_symmetric()
         new = ContainerInfo(name=name, key=key)
-        self.c_manager.add_new_container(new)
-        VaultFileManager.add_new_container(self.user.username, container=new)
-        VaultFileManager.update_main_file(
-            username=self.user.username,
-            sym_key=self.user.key,
-            c_manager=self.c_manager
-        )
+        with self.__open_index():
+            self.c_manager.add_new_container(new)
+            VaultFileManager.add_new_container(self.user.username, container=new)
+            self.__save_index()
         return new
 
-    def show_container(self, id):
-        self.__load_env()
-
+    def __read_container(self, id):
+        """Returns the container and its secrets. The index must be open."""
         container_info = self.c_manager.get_container(id)
         secrets = VaultFileManager.read_container(self.user.username,
                                                container_info)
-        return secrets
+        return container_info, secrets
+
+    def show_container(self, id):
+        with self.__open_index():
+            return self.__read_container(id)[1]
 
     def show_container_search(self, search):
-        self.__load_env()
-        c_id = self.c_manager.list_container_search(search).id
-        return self.show_container(c_id)
+        return self.show_container(self.list_containers(search).id)
 
     def add_secret(self, id, secret_name, secret_content):
-        self.__load_env()
-
-        container_info = self.c_manager.get_container(id)
-        secrets = VaultFileManager.read_container(self.user.username,
-                                               container_info)
-        new_secret = Secret(secret_name, secret_content)
-        secrets.append(new_secret)
-
-        VaultFileManager.save_container(self.user.username,
-                                     container_info=container_info,
-                                     secrets=secrets)
-        VaultFileManager.update_main_file(
-            username=self.user.username,
-            sym_key=self.user.key,
-            c_manager=self.c_manager
-        )
+        with self.__open_index():
+            container_info, secrets = self.__read_container(id)
+            secrets.append(Secret(secret_name, secret_content))
+            VaultFileManager.save_container(self.user.username,
+                                         container_info=container_info,
+                                         secrets=secrets)
         return container_info
     
     def add_secret_search(self, search, secret_name, secret_content):
-        self.__load_env()
-        c_id = self.c_manager.list_container_search(search).id
-        return self.add_secret(c_id, secret_name, secret_content)
+        return self.add_secret(self.list_containers(search).id,
+                               secret_name, secret_content)
 
     def __replace_secret(self, id, old: Secret, new: list[Secret]):
         """Replaces a secret with a list of secrets, empty to delete it.
@@ -584,20 +604,17 @@ class PyCryptoVault:
         The secret is searched by its content and not by its position, which
         could be another secret if the file has changed since it was read.
         """
-        self.__load_env()
-
-        container_info = self.c_manager.get_container(id)
-        secrets = VaultFileManager.read_container(self.user.username,
-                                               container_info)
-        for i, secret in enumerate(secrets):
-            if secret.to_dict() == old.to_dict():
-                secrets[i:i + 1] = new
-                break
-        else:
-            raise SecretNotFoundError()
-        VaultFileManager.save_container(self.user.username,
-                                     container_info=container_info,
-                                     secrets=secrets)
+        with self.__open_index():
+            container_info, secrets = self.__read_container(id)
+            for i, secret in enumerate(secrets):
+                if secret.to_dict() == old.to_dict():
+                    secrets[i:i + 1] = new
+                    break
+            else:
+                raise SecretNotFoundError()
+            VaultFileManager.save_container(self.user.username,
+                                         container_info=container_info,
+                                         secrets=secrets)
 
     def edit_secret(self, id, secret: Secret, new_name, new_content):
         self.__replace_secret(id, secret, [Secret(new_name, new_content)])
@@ -606,28 +623,26 @@ class PyCryptoVault:
         self.__replace_secret(id, secret, [])
 
     def delete_container(self, id):
-        self.__load_env()
-
-        c_info = self.c_manager.delete_container(id)
-        VaultFileManager.delete_container(self.user.username, 
-                                       container_info=c_info)
-        VaultFileManager.update_main_file(
-            username=self.user.username,
-            sym_key=self.user.key,
-            c_manager=self.c_manager
-        )
+        with self.__open_index():
+            c_info = self.c_manager.delete_container(id)
+            # The index goes first: if this stops halfway, it never points to
+            # a file that does not exist
+            self.__save_index()
+            VaultFileManager.delete_container(self.user.username,
+                                           container_info=c_info)
     
     def delete_container_search(self, search):
-        self.__load_env()
-        c_id = self.c_manager.list_container_search(search).id
-        return self.delete_container(c_id)
+        return self.delete_container(self.list_containers(search).id)
 
     def delete_user(self):
         # The data is not read, so that a damaged account can be deleted
         if not self.user:
             raise AuthException('User must be log in.')
 
-        VaultFileManager.delete_user(self.user.username)
+        with data_lock(VaultFileManager.DATA_PATH):
+            if not os.path.exists(VaultFileManager.get_user_dir(self.user.username)):
+                raise UserDeletedError()
+            VaultFileManager.delete_user(self.user.username)
         self.logout()
 
     ### GOOGLE DRIVE
