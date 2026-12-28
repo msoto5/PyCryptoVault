@@ -247,7 +247,9 @@ def parse_args():
     parser_show.add_argument(
         "--print",
         action="store_true",
-        help="Print the secrets. They will stay in the terminal history"
+        help="Print the secrets. They will stay in the terminal history, with "
+             "the control characters escaped. If the output is redirected, they "
+             "are written exactly"
     )
 
     # Command: delete-container
@@ -732,8 +734,10 @@ def show_container(vault: PyCryptoVault, search, print_secrets=False,
     if print_secrets:
         print(f"Secrets in container '{container.name}':")
         for secret in secrets:
-            print("-", secret)
+            print("-", show(str(secret)))
     elif not secrets:
+        # Scripts need the exact content, but it could alter a terminal
+        show = printable if sys.stdout.isatty() else str
         print(f"Container '{container.name}' has no secrets.")
     elif not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("Error: secrets are only shown in an interactive terminal. "

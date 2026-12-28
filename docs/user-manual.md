@@ -86,7 +86,7 @@ The other options are `--no-lowercase`, `--no-uppercase` and `--no-digits`. The 
 | Page Up / Page Down | Scroll |
 | `q` or `Esc` | Exit and wipe the screen |
 
-This way the secrets do not stay in the terminal history. `show-container <search> --print` writes them as plain text instead.
+This way the secrets do not stay in the terminal history. `show-container <search> --print` writes them as plain text instead. In a terminal, control characters and line breaks are shown escaped, such as `\x1b` or `\n`, because they could alter it. If you redirect the output to a file or to another program, the content is exact.
 
 ### Clipboard
 
