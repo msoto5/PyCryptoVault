@@ -1,7 +1,8 @@
 """Imitates systemd-logind in a private bus. Used by test_system_lock.py.
 
 It reads orders from the input: 'lock', 'unlock', 'other' (a change in another
-property) and 'sleep'. It writes 'delayed' and 'released'.
+property), 'other-user' (somebody else locks their session), 'silent' (it stops
+answering about the lock) and 'sleep'. It writes 'delayed' and 'released'.
 """
 import os
 import sys
@@ -13,6 +14,7 @@ from PySide6.QtDBus import (QDBusConnection, QDBusMessage, QDBusUnixFileDescript
 
 SESSION = "org.freedesktop.login1.Session"
 locked = False
+silent = False
 
 
 def say(text):
@@ -38,6 +40,8 @@ class Logind(QDBusVirtualObject):
             say("delayed")
         elif message.member() == "Get":
             assert message.arguments() == [SESSION, "LockedHint"]
+            if silent:
+                return True
             connection.send(message.createReply(QDBusVariant(locked)))
         else:
             return False
@@ -49,7 +53,10 @@ class Orders(QObject):
 
 
 def obey(order):
-    global locked
+    global locked, silent
+    if order == "silent":
+        silent = True
+        return
     if order == "sleep":
         signal = QDBusMessage.createSignal(
             "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "PrepareForSleep")
@@ -59,7 +66,8 @@ def obey(order):
         signal = QDBusMessage.createSignal(
             "/org/freedesktop/login1/session/_32",
             "org.freedesktop.DBus.Properties", "PropertiesChanged")
-        signal.setArguments([SESSION, {}, []])
+        changed = {"LockedHint": order != "unlock"} if "other" != order else {"Other": 1}
+        signal.setArguments([SESSION, changed, []])
     bus.send(signal)
 
 

@@ -169,3 +169,18 @@ def test_menu_deletions_ask_for_confirmation(vault, monkeypatch, capsys):
     assert output.count("Operation canceled") == 2
     assert output.index("canceled") < output.index("'web' deleted")
     assert not answers and vault.user is None
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_printed_secrets_do_not_alter_the_terminal(vault, monkeypatch, capsys, terminal):
+    container = vault.list_containers("web")
+    secret = vault.show_container(container.id)[0]
+    data = "a\x1b]0;title\x07\nb\u202e"
+    vault.edit_secret(container.id, secret, "clave1", data)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: terminal)
+    run_cli(monkeypatch, "show-container", "web", "--print")
+    output = capsys.readouterr().out
+    if terminal:
+        assert "- clave1: a\\x1b]0;title\\x07\\nb\\u202e\n" in output
+    else:       # Scripts need the exact content
+        assert f"- clave1: {data}\n" in output

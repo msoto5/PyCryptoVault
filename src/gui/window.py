@@ -1,5 +1,6 @@
 import math
 import os
+import sys
 import traceback
 
 from PySide6.QtCore import QDateTime, QEvent, QLocale, Qt, QTimer, Signal
@@ -7,9 +8,10 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QMessageBox,
                                QProgressBar, QStackedWidget)
 
 import session
-from backup import BackupError, LoginCanceledError
+from backup import BackupError, LoginCanceledError, OldDataLeftError
 from clipboard import MAX_SECONDS, Clipboard, ClipboardError
-from gui.dialogs import ContainerDialog, GoogleLoginDialog, SecretDialog
+from gui.dialogs import (ContainerDialog, GoogleLoginDialog, SaveDialog,
+                         SecretDialog)
 from gui.inactivity import InactivityMonitor
 from gui.login import LoginPage, RegisterPage
 from gui.system_lock import SystemLock
@@ -19,6 +21,8 @@ from models import ContainerNotFoundError, SecretNotFoundError
 from vault_app import (AuthException, DeletionError, FileCorruptedException,
                        UserDeletedError)
 from watch import now
+
+DRIVE_NOT_DONE = "\nThe Google Drive operation has not been done."
 
 class MainWindow(QMainWindow):
     """The only window. It has one session at most.
@@ -33,9 +37,14 @@ class MainWindow(QMainWindow):
         self.vault = vault
         self.failed_attempts = 0
         self.close_when_idle = False
+        self.terminating = False    # The system has asked the program to end
         self.lock_when_idle = ""
         self.focused = None
+        self.question = None        # The open one, if any
         self.exit_code = 0
+        self.linking = False        # Whether a Google login has been requested
+        self.failing = False        # After an unexpected error
+        self.close_error = None
 
         self.login_page = LoginPage()
         self.register_page = RegisterPage()
@@ -147,8 +156,8 @@ class MainWindow(QMainWindow):
         self.monitor.start()    # The keys are in memory, as in a session
         self.system.delay_sleep()
         self._confirm_user_deletion(
-            f"Login failed: {error}\n\nThis user can only be deleted. Delete "
-            f"'{self.vault.user.username}' and all their containers?",
+            f"Login failed: {error}\n\nWithout a backup, this user can only be "
+            f"deleted. Delete '{self.vault.user.username}' and all their containers?",
             otherwise=lambda: self.end_session(f"Login failed: {error}"))
 
     def register(self, username, password):
@@ -177,26 +186,44 @@ class MainWindow(QMainWindow):
         What has been written and not saved is lost.
         """
         self.monitor.stop()
-        self.inactivity_warning = None
-        for widget in QApplication.topLevelWidgets():
-            if widget is not self:
-                widget.close()
+        self._close_dialogs()
         self.vault_page.clear()
         self.runner.forget_answers()
         self.show_login(message)
         self.runner.run(self._logout, lambda _: self.system.allow_sleep(), self.fail)
 
+    def _close_dialogs(self):
+        """Closes everything but the window, without saving."""
+        self.inactivity_warning = None
+        self.question = None
+        for dialog in self.findChildren(SaveDialog):
+            dialog.saving = False       # Otherwise it would stay open
+        for dialog in self.findChildren(GoogleLoginDialog):
+            dialog.deleteLater()        # It may be about to open
+        for widget in QApplication.topLevelWidgets():
+            if widget is not self:
+                widget.close()
+
     def lock(self, message):
         """Closes the session, if any, when nobody is at the computer."""
         if self.runner.busy:    # A save is never interrupted
             self.lock_when_idle = message
-            self.vault_page.hide_content()
-            self.vault.cancel_google_login()
+            self._hide_secrets()
+            self._cancel_link()
         elif self.monitor.active:
             self.end_session(message)
-        else:
+        elif not self.failing:      # Otherwise it is already closed
             self.login_page.clear_passwords()
             self.register_page.clear_passwords()
+            if self.question:
+                self.question.close()
+            self._forget_drive()
+
+    def _forget_drive(self):
+        """Without a session nobody will log out, for example after trying to
+        restore a backup from the login page."""
+        if not self.monitor.active:
+            self.runner.run(self._logout, lambda _: None, self.fail)
 
     def _logout(self):
         self.vault.logout()
@@ -241,6 +268,7 @@ class MainWindow(QMainWindow):
 
         def failed(error):
             dialog.show_error(error)    # What has been written is kept
+            self._report_if_terminating(error)
             if isinstance(error, (ContainerNotFoundError, SecretNotFoundError)):
                 self.load_containers()
             if (isinstance(error, UserDeletedError) or self.lock_when_idle
@@ -304,17 +332,32 @@ class MainWindow(QMainWindow):
                   lambda: self.runner.run(action, lambda _: then(), failed))
 
     def _ask(self, accept, question, details, then, otherwise=None):
-        """Asks before something that cannot be undone. By default it cancels."""
+        """Asks before something that cannot be undone. By default it cancels.
+
+        Args:
+            then: What to do if the user accepts.
+            otherwise: What to do if not. It is not called if the question is
+                closed because the session ends.
+        """
         box = QMessageBox(QMessageBox.Icon.Warning, accept, question, parent=self)
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setInformativeText(details)
-        delete = box.addButton(accept, QMessageBox.ButtonRole.DestructiveRole)
+        accepted = box.addButton(accept, QMessageBox.ButtonRole.DestructiveRole)
         cancel = box.addButton(QMessageBox.StandardButton.Cancel)
         box.setDefaultButton(cancel)
         box.setEscapeButton(cancel)
-        delete.clicked.connect(lambda: then())
-        if otherwise:
-            cancel.clicked.connect(lambda: otherwise())
+
+        def answered(_):    # Also with Esc or the button to close the window
+            if self.question is not box:
+                return
+            self.question = None
+            if box.clickedButton() is accepted:
+                then()
+            elif otherwise:
+                otherwise()
+
+        self.question = box
+        box.finished.connect(answered)
         box.finished.connect(box.deleteLater)
         box.open()
 
@@ -348,6 +391,9 @@ class MainWindow(QMainWindow):
             self.statusBar().clearMessage()
             if not isinstance(error, LoginCanceledError):
                 self.show_error(error)
+            elif self.lock_when_idle:
+                self.lock_when_idle += DRIVE_NOT_DONE
+            self._forget_drive()
 
         def done(result):
             self.statusBar().clearMessage()
@@ -362,31 +408,43 @@ class MainWindow(QMainWindow):
             return
 
         dialog = GoogleLoginDialog(self)
-        dialog.rejected.connect(self.vault.cancel_google_login)
+        dialog.rejected.connect(self._cancel_link)
         # With a saved access there is nothing to accept
         delay = QTimer(dialog, singleShot=True, interval=700)
         delay.timeout.connect(dialog.open)
         delay.start()
 
         def close_dialog():
+            self.linking = False
             delay.stop()
             dialog.accept()
             dialog.deleteLater()
 
         def linked(_):
             close_dialog()
-            if self.lock_when_idle:
-                self.statusBar().clearMessage()
-                self.lock_when_idle += "\nThe Google Drive operation has not been done."
-            elif not self.close_when_idle:
-                run()
+            self.statusBar().clearMessage()
+            self._continue_drive(run)
 
         def not_linked(error):
             close_dialog()
             failed(error)
 
         self.statusBar().showMessage("Linking the Google Drive account\u2026")
+        self.linking = True
         self.runner.run(self.vault.link_google_drive, linked, not_linked)
+
+    def _cancel_link(self):
+        """Stops waiting for the browser. Without a login, it would cancel the
+        next one."""
+        if self.linking:
+            self.vault.cancel_google_login()
+
+    def _continue_drive(self, step):
+        """Does the next step, unless the session is about to be closed."""
+        if self.lock_when_idle:
+            self.lock_when_idle += DRIVE_NOT_DONE
+        elif not self.close_when_idle:
+            step()
 
     def link_drive(self):
         self._use_drive(lambda: None, lambda _: self.show_message(
@@ -394,13 +452,41 @@ class MainWindow(QMainWindow):
             QMessageBox.Icon.Information), "")
 
     def back_up(self):
-        self._use_drive(self.vault.backup_to_google_drive, lambda _: self.show_message(
-            "Google Drive", "Backup to Google Drive completed successfully.",
-            QMessageBox.Icon.Information), "Uploading the backup\u2026")
+        def ask(previous):
+            def upload():
+                self._use_drive(
+                    lambda: self.vault.upload_backup(previous),
+                    lambda _: self.show_message(
+                        "Google Drive", "Backup to Google Drive completed successfully.",
+                        QMessageBox.Icon.Information), "Uploading the backup\u2026")
+
+            if previous:
+                self._ask("Replace", "There is already a backup of "
+                          f"{self._local_date(previous.date)}. Replace it with the "
+                          "data of this computer?",
+                          "The previous backup will be lost.", upload)
+            else:
+                upload()
+
+        self._use_drive(
+            self.vault.find_backup,
+            lambda previous: self._continue_drive(lambda: ask(previous)),
+            "Looking for the previous backup\u2026")
+
+    @staticmethod
+    def _local_date(date):
+        """
+        Args:
+            date: In ISO format.
+        """
+        local = QDateTime.fromString(date, Qt.DateFormat.ISODate).toLocalTime()
+        return QLocale().toString(local, QLocale.FormatType.ShortFormat) or date
 
     def restore(self):
-        self._use_drive(self.vault.download_backup, self._confirm_restore,
-                        "Downloading the backup\u2026")
+        self._use_drive(
+            self.vault.download_backup,
+            lambda backup: self._continue_drive(lambda: self._confirm_restore(backup)),
+            "Downloading the backup\u2026")
 
     def _confirm_restore(self, backup):
         def restore():
@@ -408,23 +494,28 @@ class MainWindow(QMainWindow):
                 lambda: self.vault.restore_backup(backup),
                 lambda _: self.end_session(
                     "Backup restored successfully. Log in again."),
-                self.show_error)
+                failed)
+
+        def failed(error):
+            if isinstance(error, OldDataLeftError):
+                self.end_session(f"{error} Log in again.")
+                return
+            self.show_error(error)
+            self._forget_drive()
 
         if backup is None:
+            self._forget_drive()
             self.show_message(
                 "Google Drive", "The local data is the same as the backup. "
                 "Nothing to restore.", QMessageBox.Icon.Information)
         elif not backup.local_files:
             restore()
         else:
-            date = QDateTime.fromString(backup.date, Qt.DateFormat.ISODate)
-            text = QLocale().toString(date.toLocalTime(),
-                                      QLocale.FormatType.ShortFormat)
             self._ask("Replace", "The local data is different from the backup of "
-                      f"{text or backup.date}. Replace the data of ALL the local "
-                      "users with the backup?",
+                      f"{self._local_date(backup.date)}. Replace the data of ALL "
+                      "the local users with the backup?",
                       "What is not in the backup will be lost. The session will "
-                      "be closed.", restore)
+                      "be closed.", restore, otherwise=self._forget_drive)
 
     ### Clipboard
     def copy_secret(self):
@@ -467,7 +558,14 @@ class MainWindow(QMainWindow):
             box.finished.connect(lambda _: then())
         box.open()
 
+    def _report_if_terminating(self, error):
+        """The window is about to close, so nobody would see the error."""
+        if self.terminating:
+            self.exit_code = 1
+            print(f"The last operation failed: {error}", file=sys.stderr)
+
     def show_error(self, error):
+        self._report_if_terminating(error)
         if isinstance(error, UserDeletedError):
             self.end_session(f"{error} The session has been closed.")
         elif (isinstance(error, (*session.USER_ERRORS, BackupError))
@@ -480,15 +578,48 @@ class MainWindow(QMainWindow):
             self.fail(error)
 
     def fail(self, error):
-        """An unexpected error is never hidden: the program ends."""
+        """An unexpected error is never hidden: the program ends.
+
+        The session is closed before showing it, because the user may not be
+        at the computer.
+        """
         traceback.print_exception(error)
         self.exit_code = 1
+        if self.failing:    # The first one is already being shown
+            return
+        self.failing = True
         self.monitor.stop()
+        self._cancel_link()
+        self.runner.forget_answers()
+        self._close_dialogs()
         self.vault_page.clear()
-        self.show_message("Unexpected error",
-                          f"PyCryptoVault will be closed.\n\n"
-                          f"{type(error).__name__}: {error}",
-                          QMessageBox.Icon.Critical, then=self.close)
+
+        def show(result):
+            if isinstance(result, Exception):   # Closing will try it again
+                traceback.print_exception(result)
+            self.system.allow_sleep()
+            self.show_message("Unexpected error",
+                              f"PyCryptoVault will be closed.\n\n"
+                              f"{type(error).__name__}: {error}",
+                              QMessageBox.Icon.Critical, then=self.close)
+
+        self.runner.run(self._logout, show, show)
+
+    def end(self):
+        """Forgets the session and ends the program, whatever happens.
+
+        Without a window, only close_error can tell what has failed.
+        """
+        self.monitor.stop()
+        for step in (self.vault_page.clear, self.runner.stop, self._logout):
+            try:
+                step()
+            except Exception as e:      # The others are still done
+                traceback.print_exception(e)
+                self.exit_code = 1
+                self.close_error = e
+        self.system.allow_sleep()
+        self.closed.emit(self.exit_code)
 
     ### Inactivity
     def _warn_inactivity(self, seconds):
@@ -528,8 +659,15 @@ class MainWindow(QMainWindow):
                 return
         if self.close_when_idle:
             self.close_when_idle = False
-            if not QApplication.activeModalWidget():    # It may be an error
+            box = QApplication.activeModalWidget()
+            if self.terminating or not box:
                 self.close()
+            elif isinstance(box, QMessageBox) and not self.failing:
+                # The user sees the result before. After an unexpected error,
+                # the window already closes. It is queued because the end of
+                # the session also closes the message, and has to finish
+                box.finished.connect(self.close, Qt.ConnectionType.QueuedConnection)
+            # Otherwise it is a dialog that could not be saved, which is kept
 
     def bring_to_front(self, token=""):
         """
@@ -553,24 +691,31 @@ class MainWindow(QMainWindow):
         # that its window cannot be seen
         if (event.type() == QEvent.Type.Expose and watched is self.windowHandle()
                 and not watched.isExposed()):
-            self.vault_page.hide_content()
+            self._hide_secrets()
         return super().eventFilter(watched, event)
 
     def changeEvent(self, event):
         if event.type() == QEvent.Type.WindowStateChange and self.isMinimized():
-            self.vault_page.hide_content()
+            self._hide_secrets()
         super().changeEvent(event)
+
+    def _hide_secrets(self):
+        """What is being written is kept."""
+        self.vault_page.hide_content()
+        for dialog in self.findChildren(SecretDialog):
+            dialog.hide_content()
+
+    def terminate(self):
+        """Closes the window when the system asks for it, after the current
+        operation. Unlike close(), it does not wait for the user."""
+        self.terminating = True
+        self.close()
 
     def closeEvent(self, event):
         if self.runner.busy:    # A save is never interrupted
             self.close_when_idle = True
-            self.vault.cancel_google_login()
+            self._cancel_link()
             event.ignore()
             return
-        self.monitor.stop()
-        self.vault_page.clear()
-        self.runner.stop()
-        self._logout()
-        self.system.allow_sleep()
         event.accept()
-        self.closed.emit(self.exit_code)
+        self.end()

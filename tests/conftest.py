@@ -5,6 +5,7 @@ import pytest
 # The tests never open real windows
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
+import session
 import watch
 from vault_app import VaultFileManager
 
@@ -16,6 +17,12 @@ def vaults_dir(tmp_path, monkeypatch):
     path.mkdir()
     monkeypatch.setattr(VaultFileManager, "DATA_PATH", str(path))
     return path
+
+
+@pytest.fixture(autouse=True)
+def same_limits(monkeypatch):
+    """The limits of the process that runs the tests cannot be raised again."""
+    monkeypatch.setattr(session, "protect_memory", lambda: None)
 
 
 @pytest.fixture(autouse=True)

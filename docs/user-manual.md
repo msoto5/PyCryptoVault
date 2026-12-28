@@ -21,18 +21,20 @@ If `-u` is not given, commands ask for the username. All of them ask for the pas
 | `generate-secret <search> <name> [options]` | 4, with `Ctrl+G` | Add a secret with a random password |
 | `delete-container <search> [--yes]` | 5 | Delete a container and its secrets |
 | `link-google-drive` | 6 | Give access to Google Drive |
-| `backup-to-google-drive` | 7 | Upload a backup |
+| `backup-to-google-drive [--yes]` | 7 | Upload a backup |
 | `load-backup-from-google-drive` | 8 | Restore the backup |
 | `delete-user [--yes]` | 9 | Delete the user and all their containers |
 
-`<search>` is the name or the ID of a container. `--yes` skips the confirmation, for use in scripts.
+`<search>` is the name or the ID of a container. If the name of a container is the ID of another one, the ID has priority. `--yes` skips the confirmation, for use in scripts.
 
 ## Users and sessions
 
 - The username can contain letters, numbers, `_` and `-`, and cannot start with a number.
 - The password needs at least 10 characters, with a lowercase letter, an uppercase letter, a digit and a special character. It cannot contain the username.
 - **The password cannot be recovered.** If you forget it, the secrets are lost.
+- If a file needed to log in is missing, PyCryptoVault says which one, and the user cannot be registered again, because that would destroy the rest of their data. To recover it from the [backup](#backup-and-restore), move the folder `.pycryptovault/vaults` to another place and restore the backup as on a new computer. It replaces the data of all the users.
 - In the menu, the session closes after 5 minutes without activity, or when the screen is locked or the computer is suspended. The screen lock is only noticed with `systemd` and a desktop that tells it, such as GNOME or KDE Plasma. The program closes after 3 failed logins.
+- During a session, `Ctrl+Z` does nothing: a stopped program could not close the session on time. PyCryptoVault cannot prevent another program from stopping it with the signal `SIGSTOP`. In that case the session closes as soon as it continues.
 - To leave, use **Logout** to return to the start menu, or **Logout and exit**. `Ctrl+C` also exits safely.
 
 ### Several sessions at the same time
@@ -84,7 +86,7 @@ The other options are `--no-lowercase`, `--no-uppercase` and `--no-digits`. The 
 | Page Up / Page Down | Scroll |
 | `q` or `Esc` | Exit and wipe the screen |
 
-This way the secrets do not stay in the terminal history. `show-container <search> --print` writes them as plain text instead.
+This way the secrets do not stay in the terminal history. `show-container <search> --print` writes them as plain text instead. In a terminal, control characters and line breaks are shown escaped, such as `\x1b` or `\n`, because they could alter it. If you redirect the output to a file or to another program, the content is exact.
 
 ### Clipboard
 
@@ -118,8 +120,9 @@ python pycryptovault_gui.py
 The containers are on the left, and the secrets of the selected one on the right. Use **Show**, Enter, Space or a double click to show or hide the selected secret. It is also hidden when you choose another one or minimize the window. On Wayland this can take a few seconds.
 
 - **New container**, **New secret**, **Edit** and **Delete** change the vault. Deleting always asks first.
-- When writing a secret, its content is hidden unless you choose **Show content**. **Generate a random password** saves a new password without showing it. When editing, it replaces the previous content, which cannot be recovered.
+- When writing a secret, its content is hidden unless you choose **Show content**. It is hidden again, without losing it, if you minimize the window. **Generate a random password** saves a new password without showing it. When editing, it replaces the previous content, which cannot be recovered.
 - `Ctrl+C` or **Copy** copies the selected secret, even if it is hidden. The clipboard is cleared within 10 seconds, also if you close the window. It needs `xclip`, and has the same [risks and limits](#clipboard) as in the terminal.
+- If the data cannot be saved, for example because the disk is full, the dialog stays open with what you have written, so that you can try again.
 - If a secret has been changed in another session while you were editing it, there is a warning and nothing is overwritten.
 - **Google Drive** links the account, makes a backup or restores it, as explained [below](#google-drive). While the browser is open, you can cancel. On a computer without data, the login page has a button to restore the backup.
 - **User > Delete user** deletes the user and all their containers, but not the backup in Google Drive. If the data is damaged and you cannot log in, the window offers it after checking the password.
@@ -146,11 +149,13 @@ Never commit `client_secrets.json` or `credentials.json`. Both are listed in `.g
 
 The first time, PyCryptoVault opens the browser to ask for access. It only asks for the `drive.file` permission, so it can only see the files it has created, never the rest of your Drive. While the OAuth app is in testing mode, Google asks you to log in again every 7 days.
 
-The access is saved in `src/credentials.json`. The menu and the window delete it when you log out. After using commands it stays there, so delete the file if you do not want to keep it.
+The access is saved in `src/credentials.json`. The menu and the window delete it when you log out, also if you close the terminal or the system asks the program to end. The window deletes it too if you try to restore a backup without logging in, and when the screen is locked. After using commands it stays there, so delete the file if you do not want to keep it.
 
 ### Backup and restore
 
-The backup is a single file called `pycryptovault-backup.zip`, with the encrypted data of **all** the users of the computer. Each backup replaces the previous one.
+The backup is a single file called `pycryptovault-backup.zip`, with the encrypted data of **all** the users of the computer. Each backup replaces the previous one. If there is one, PyCryptoVault shows its date and asks before replacing it. Check that it is not from another computer with data that you do not have in this one. If you use `backup-to-google-drive` in a script, add `--yes`.
+
+If a file of a user is missing, the backup is not made, because it could not be restored: the error says which file it is. The same happens if there are other files in the data folder, or if the backup is larger than 100 MB.
 
 If the local data is different, PyCryptoVault asks before replacing the data of **all** the local users. After restoring you must log in again, with the password you had when the backup was made.
 

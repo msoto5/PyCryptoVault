@@ -29,7 +29,7 @@ class SystemLock(QObject):
         connected = self._bus.isConnected() and all((
             # The desktop changes a property when it locks the screen
             self._bus.connect(SERVICE, "", PROPERTIES, "PropertiesChanged",
-                              self, SLOT("_properties_changed(QDBusMessage)")),
+                              self, SLOT("_properties_changed(QString,QVariantMap)")),
             self._bus.connect(SERVICE, MANAGER_PATH, MANAGER, "PrepareForSleep",
                               self, SLOT("_prepare_for_sleep(bool)"))))
         if not connected:
@@ -46,12 +46,13 @@ class SystemLock(QObject):
             return None
         return reply.arguments()[0]
 
-    @Slot(QDBusMessage)
-    def _properties_changed(self, message):
-        # The change can be in the session of another user, so it asks for ours
-        if message.arguments()[0] == SESSION:
+    @Slot(str, "QVariantMap")
+    def _properties_changed(self, interface, changed):
+        if interface == SESSION:
+            # The change can be in the session of another user, so it asks for
+            # ours. Without an answer, it is safer to believe that it is ours
             value = self._call(SESSION_PATH, PROPERTIES, "Get", SESSION, "LockedHint")
-            if value is not None and value.variant():
+            if changed.get("LockedHint") if value is None else value.variant():
                 self.locked.emit()
 
     @Slot(bool)

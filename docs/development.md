@@ -95,7 +95,7 @@ Next to `vaults` there is an empty file called `lock`, used to [coordinate the s
 
 ### Login
 
-1. Check that the user exists and read the salt.
+1. Check that the user exists and read the salt. If any of the files is missing, the error says which one. The public key is not needed.
 2. Derive the password key with PBKDF2.
 3. Decrypt the RSA private key. If it fails, the password is wrong.
 4. Verify the signature of `key` and decrypt it to get the user key.
@@ -117,6 +117,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 
 - Files have permissions `0600` and folders `0700`.
 - A file is written to a temporary copy and then replaced, so an interrupted save keeps the previous version.
+- A new user is created in another folder and moved at the end, so they are never left half created. A user exists if their folder exists, even if files are missing: registering them again would destroy the keys of their containers. Only a folder that has nothing but `.keys`, left by an interrupted registration of a previous version, is replaced.
 - The file name is the container id and never the name chosen by the user, which could contain `../`.
 
 ### Simultaneous sessions
@@ -135,29 +136,36 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - Random passwords use the `secrets` module and go straight into the secret, without being shown. A password without all the selected types of characters is discarded whole, instead of forcing a character in some position, so that all the valid ones are equally likely.
 - The menu closes after 3 failed logins, and sessions after 5 minutes without activity. The timer only runs while waiting for the user, so it never interrupts a save.
 - While waiting for the user, it checks every 2 seconds if the computer has been suspended, by comparing two clocks, or locked, by asking `systemd-logind` with `busctl`. The first answer after waking up is not used. It does not delay the suspension, so the keys may be saved to the disk when hibernating: encrypt the disk to avoid it.
+- `Ctrl+Z` is ignored during a session, and while the password is being checked, because a stopped process does not run its timer, and `curses` draws the last screen again when it continues. `SIGSTOP` cannot be ignored.
+- `SIGTERM` and `SIGHUP`, which arrives when the terminal is closed, end the program at once if it is waiting for the user, or when the current operation ends. All the waits are inside `ending.while_waiting()`. A signal that arrives just before a wait starts would not be noticed until it ends, so another thread repeats it.
 - The limit of 3 attempts does not stop someone who has copied the files. PBKDF2 and a good password do.
 - Secrets are edited and deleted by comparing their content, not their position. If another session has changed the container, the wrong secret is not modified.
 
 ### Graphical interface
 
 - It uses PySide6 (Qt), which is only needed for the window: its requirements are in a separate file.
-- The operations run one by one in another thread, so the window does not freeze. While something is being saved the window is disabled, and closing it waits until it ends.
+- The operations run one by one in another thread, so the window does not freeze. While something is being saved the window is disabled, and closing it waits until it ends. Then the user sees the result before it closes, and if a dialog could not be saved the window stays open to keep what was written. If the system asks the program to end, with a signal, it does not wait for the user: errors go to the standard error output, with exit code 1.
 - The inactivity time does not run during an operation, and includes the time the computer is suspended. The first key after the time is over closes the session instead of being used.
-- Locking the screen or suspending the computer closes the session at once. `systemd-logind` tells it, and waits for the keys to be forgotten before suspending, so they are not saved to the disk when hibernating. A save in progress ends first.
-- Only one secret can be visible. It is hidden when choosing another one, and when the window is minimized. On Wayland a program is not told that it has been minimized, so it is also hidden when the window stops being drawn.
+- Locking the screen or suspending the computer closes the session at once. `systemd-logind` tells it, and waits for the keys to be forgotten before suspending, so they are not saved to the disk when hibernating. A save in progress ends first. The change can be in the session of another user, so it asks `systemd-logind` about its own. If there is no answer in one second, it closes the session.
+- Only one secret can be visible. It is hidden when choosing another one, and when the window is minimized. On Wayland a program is not told that it has been minimized, so it is also hidden when the window stops being drawn. The same happens to what is being written in a dialog, which is not lost.
 - The visible content cannot be selected, because on Linux that copies it to a second clipboard (the primary selection) which is never cleared.
 - When writing a secret, the visible field gives nothing to the clipboard of Qt, so selecting, dragging or `Ctrl+C` cannot leave a copy that is not cleared. Copying always uses `clipboard.py`. While the content is hidden, Qt does not allow copying it.
 - The dialogs stay open until the data has been saved. If it fails, what has been written is kept.
 - To restore a backup, it is downloaded first and the user is asked afterwards, with nothing running, so the inactivity time also counts while asking.
+- The access to Google Drive never outlives the session. Without a session, it is deleted when a restore from the login page fails or is canceled, and when the screen is locked.
 - Waiting for the browser can be canceled, and it is canceled when the computer is locked. The Google library does not support it, so PyCryptoVault connects to its local server to end the wait.
 - Texts are never interpreted as HTML, and control characters are shown escaped.
 - There is one window for each data folder. A lock file, which the system releases if the program ends, decides which one is the first. The next ones ask it to show itself through a local socket that only the user can open.
-- An unexpected error is shown and closes the program, so it never continues in an unknown state.
+- An unexpected error is shown and closes the program, so it never continues in an unknown state. The session is closed before showing it, because there may be nobody at the computer. It includes the errors in the code that receives the answers, which Qt would only print. If the access to Google Drive cannot be deleted when closing, the window ends anyway, and the program says it before returning an error code. A failed write, for example with a full disk, is an expected error: the dialog stays open and can be tried again.
+
+### Memory
+
+- The secrets and the keys are in the memory of the program. If it crashes, the system could save all of it to the disk, so every process sets the limit of the core dumps (`RLIMIT_CORE`) to 1 byte before asking for a password. It is not 0 because Linux ignores that when the dumps are sent to a program such as `apport`, on Ubuntu, but with 1 it does not send them.
 
 ### Clipboard
 
 - In the terminal it is off by default (`--clipboard`), because other programs can read the clipboard.
-- A separate process owns the clipboard and clears it, so it is cleared even if PyCryptoVault is closed or killed. The time includes the time the computer is suspended.
+- A separate process owns the clipboard and clears it, so it is cleared even if PyCryptoVault is closed or killed, at any moment. If that process is asked to end, it clears the clipboard first. The time includes the time the computer is suspended.
 - Stopping `xclip` is not enough: GNOME keeps the last text when the program that offered it ends. The text is replaced with an empty one, but only if the clipboard still has the secret.
 - The secret goes through a pipe. Command arguments are visible to other users, and `wl-copy` writes its input to a file in `/tmp`, so `xclip` is also used on Wayland, through XWayland.
 - WSL is rejected, because clearing the clipboard of Windows has not been tested.
@@ -165,8 +173,11 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 ### Backup
 
 - The backup is a single zip with the encrypted data of all the local users, so an interrupted upload never leaves a mixed copy.
+- Replacing the previous backup always asks first, showing its date: on a new computer it could be the only copy of the data. Nothing is locked while asking, so before uploading it checks that the backup is still the one that was shown.
 - Only the `drive.file` permission is requested: the application cannot see the rest of the Drive.
-- When restoring, file names that could leave the data folder are rejected. The new data is written apart and swapped at the end, so an error keeps the current data.
+- When restoring, file names that could leave the data folder are rejected. So are backups that are too large, compressed or with repeated files, which PyCryptoVault never creates, and those without the files that each user needs to log in. All of it is checked before replacing anything. For the same reason, local data that could not be restored is not uploaded.
+- Folders with only `.keys`, left by an interrupted registration of a previous version, are not included in the backup and are ignored when restoring.
+- The new data is written apart and swapped at the end, so an error keeps the current data. If the replaced data cannot be deleted, the error says in which folder it is, and the session ends as usual.
 - The session ends after restoring, because the keys in memory may not match the restored files.
 - On a computer without data, the backup can be restored without a PyCryptoVault login, because there are no users yet.
 - Someone with access to the Google account can see the user names and the number of containers, or replace the backup with an old one. To read the secrets they would have to guess the PyCryptoVault password.

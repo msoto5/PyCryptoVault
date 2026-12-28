@@ -61,7 +61,22 @@ def test_lock_and_sleep_are_noticed(logind):
     events = []
     system.locked.connect(lambda: events.append("locked"))
     system.sleeping.connect(lambda: events.append("sleeping"))
-    for order in ("other", "unlock", "sleep"):
+    for order in ("other", "unlock", "other-user", "sleep"):
+        logind.order(order)
+    wait(lambda: events)
+    assert events == ["sleeping"]
+    logind.order("lock")
+    wait(lambda: len(events) == 2)
+    assert events[1] == "locked"
+
+
+@needs_dbus
+def test_lock_is_noticed_even_if_the_system_does_not_answer(logind):
+    system = SystemLock(logind.bus)
+    events = []
+    system.locked.connect(lambda: events.append("locked"))
+    system.sleeping.connect(lambda: events.append("sleeping"))
+    for order in ("silent", "other", "unlock", "sleep"):
         logind.order(order)
     wait(lambda: events)
     assert events == ["sleeping"]
