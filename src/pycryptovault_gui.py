@@ -4,7 +4,7 @@ import traceback
 
 try:
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QMessageBox
 except ImportError as e:
     sys.exit(f"The graphical interface is not available: {e}\n"
              "Install it with: python -m pip install -r requirements-gui.txt")
@@ -45,13 +45,21 @@ def main():
     window.closed.connect(app.exit, Qt.ConnectionType.QueuedConnection)
     instance.show_requested.connect(window.bring_to_front)
     sys.excepthook = error_handler(window)
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        if signal.getsignal(number) != signal.SIG_IGN:      # For example, with nohup
-            signal.signal(number, lambda *_: window.close())
+    # They may be ignored, for example with nohup
+    handled = [n for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+               if signal.getsignal(n) != signal.SIG_IGN]
+    for number in handled:
+        signal.signal(number, lambda *_: window.close())
     window.show()
     code = app.exec()
     sys.excepthook = sys.__excepthook__
     instance.release()
+    if window.close_error:
+        for number in handled:      # There is nothing left to clean
+            signal.signal(number, signal.SIG_DFL)
+        QMessageBox.critical(
+            None, "PyCryptoVault", "The session has been closed, but the access to "
+            f"Google Drive may still be saved: {window.close_error}")
     return code
 
 if __name__ == "__main__":

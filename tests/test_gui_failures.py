@@ -4,10 +4,14 @@ import threading
 
 import pytest
 import shiboken6
+from PySide6.QtCore import QTimer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 import pycryptovault_gui
+import session
 import vault_app
+from gui.window import MainWindow
 from session import USER_ERRORS
 from test_gui import (app, clock, in_page, login, message, open_web,  # noqa: F401
                       other, visible_text, wait, window)
@@ -120,3 +124,40 @@ def test_error_while_showing_another_one_ends_the_program(
     assert codes[0] == 1 and window.vault.user is None
     errors = capsys.readouterr().err
     assert "ZeroDivisionError" in errors and "second" in errors
+
+
+### Closing the window
+def test_window_ends_even_if_the_access_cannot_be_deleted(
+        window, other, monkeypatch, capsys):
+    open_web(window)
+    codes = []
+    window.closed.connect(codes.append)
+
+    def fail():
+        raise PermissionError("credentials.json")
+
+    monkeypatch.setattr(session, "delete_credentials", fail)
+    window.close()
+    assert codes == [1] and not window.isVisible()
+    assert window.vault.user is None and not window.system.delayed
+    assert "credentials.json" in str(window.close_error)
+    assert "PermissionError" in capsys.readouterr().err
+
+
+def test_error_while_closing_is_shown_at_the_end(
+        app, vaults_dir, monkeypatch, tmp_path, capsys):  # noqa: F811
+    shown = []
+
+    def fail():
+        raise PermissionError("credentials.json")
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(session, "delete_credentials", fail)
+    monkeypatch.setattr(pycryptovault_gui, "QApplication", lambda args: app)
+    monkeypatch.setattr(pycryptovault_gui.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(pycryptovault_gui.QMessageBox, "critical",
+                        lambda *args: shown.append(args[-1]))
+    QTimer.singleShot(200, lambda: [
+        w.close() for w in app.topLevelWidgets() if isinstance(w, MainWindow)])
+    assert pycryptovault_gui.main() == 1
+    assert len(shown) == 1 and "credentials.json" in shown[0]

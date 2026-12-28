@@ -39,6 +39,7 @@ class MainWindow(QMainWindow):
         self.question = None        # The open one, if any
         self.exit_code = 0
         self.failing = False        # After an unexpected error
+        self.close_error = None
 
         self.login_page = LoginPage()
         self.register_page = RegisterPage()
@@ -579,12 +580,21 @@ class MainWindow(QMainWindow):
         self.runner.run(self._logout, show, show)
 
     def end(self):
-        """Forgets the session and ends the program."""
+        """Forgets the session and ends the program, whatever happens.
+
+        Without a window, only close_error can tell what has failed.
+        """
         self.monitor.stop()
-        self.runner.stop()
-        self._logout()
-        self.system.allow_sleep()
-        self.closed.emit(self.exit_code)
+        try:
+            self.runner.stop()
+            self._logout()
+        except Exception as e:
+            traceback.print_exception(e)
+            self.exit_code = 1
+            self.close_error = e
+        finally:
+            self.system.allow_sleep()
+            self.closed.emit(self.exit_code)
 
     ### Inactivity
     def _warn_inactivity(self, seconds):
@@ -663,6 +673,8 @@ class MainWindow(QMainWindow):
             self.vault.cancel_google_login()
             event.ignore()
             return
-        self.vault_page.clear()
         event.accept()
-        self.end()
+        try:
+            self.vault_page.clear()
+        finally:
+            self.end()
