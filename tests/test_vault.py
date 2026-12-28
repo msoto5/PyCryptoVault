@@ -8,7 +8,8 @@ from cipher import CryptoManager
 from models import (
     ContainerManager, ContainerNotFoundError, InvalidContainerNameError)
 from vault_app import (
-    AuthException, FileCorruptedException, VaultFileManager, PyCryptoVault)
+    AuthException, FileCorruptedException, SaveError, VaultFileManager,
+    PyCryptoVault)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 USER = "test_user"
@@ -161,7 +162,7 @@ def test_failed_write_keeps_previous_data(vault, vaults_dir, monkeypatch):
     before = sorted((vaults_dir / USER).iterdir())
     with monkeypatch.context() as m:
         m.setattr("vault_app.os.replace", fail)
-        with pytest.raises(OSError):
+        with pytest.raises(SaveError, match="disco lleno"):
             vault.add_secret_search("prueba", "otro", "valor")
     assert sorted((vaults_dir / USER).iterdir()) == before
     assert len(open_fixture()) == 1

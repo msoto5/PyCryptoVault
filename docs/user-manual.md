@@ -121,6 +121,7 @@ The containers are on the left, and the secrets of the selected one on the right
 - **New container**, **New secret**, **Edit** and **Delete** change the vault. Deleting always asks first.
 - When writing a secret, its content is hidden unless you choose **Show content**. **Generate a random password** saves a new password without showing it. When editing, it replaces the previous content, which cannot be recovered.
 - `Ctrl+C` or **Copy** copies the selected secret, even if it is hidden. The clipboard is cleared within 10 seconds, also if you close the window. It needs `xclip`, and has the same [risks and limits](#clipboard) as in the terminal.
+- If the data cannot be saved, for example because the disk is full, the dialog stays open with what you have written, so that you can try again.
 - If a secret has been changed in another session while you were editing it, there is a warning and nothing is overwritten.
 - **Google Drive** links the account, makes a backup or restores it, as explained [below](#google-drive). While the browser is open, you can cancel. On a computer without data, the login page has a button to restore the backup.
 - **User > Delete user** deletes the user and all their containers, but not the backup in Google Drive. If the data is damaged and you cannot log in, the window offers it after checking the password.

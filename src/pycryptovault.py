@@ -16,7 +16,7 @@ from passwords import (CHARACTER_SETS, DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH,
 from session import (MAX_LOGIN_ATTEMPTS, SESSION_TIMEOUT, USER_ERRORS,
                      check_secret_name, printable)
 from vault_app import (PyCryptoVault, AuthSystem, AuthException,
-                       FileCorruptedException, UserDeletedError)
+                       FileCorruptedException, SaveError, UserDeletedError)
 from watch import SessionWatch, now
 
 CHECK_SECONDS = 2       # How often it checks if the user has left
@@ -762,7 +762,7 @@ def menu_start(vault: PyCryptoVault, clipboard=None):
             password = getpass("Password: ")
             try:
                 vault.register(username, password)
-            except (AuthException, VaultBusyError) as e:
+            except (AuthException, SaveError, VaultBusyError) as e:
                 print("Registration failed:", e)
                 continue
         elif choice == "3":

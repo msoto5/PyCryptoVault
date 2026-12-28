@@ -153,7 +153,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - Waiting for the browser can be canceled, and it is canceled when the computer is locked. The Google library does not support it, so PyCryptoVault connects to its local server to end the wait.
 - Texts are never interpreted as HTML, and control characters are shown escaped.
 - There is one window for each data folder. A lock file, which the system releases if the program ends, decides which one is the first. The next ones ask it to show itself through a local socket that only the user can open.
-- An unexpected error is shown and closes the program, so it never continues in an unknown state.
+- An unexpected error is shown and closes the program, so it never continues in an unknown state. The session is closed before showing it, because there may be nobody at the computer. It includes the errors in the code that receives the answers, which Qt would only print. A failed write, for example with a full disk, is an expected error: the dialog stays open and can be tried again.
 
 ### Clipboard
 

@@ -9,7 +9,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QMessageBox,
 import session
 from backup import BackupError, LoginCanceledError
 from clipboard import MAX_SECONDS, Clipboard, ClipboardError
-from gui.dialogs import ContainerDialog, GoogleLoginDialog, SecretDialog
+from gui.dialogs import (ContainerDialog, GoogleLoginDialog, SaveDialog,
+                         SecretDialog)
 from gui.inactivity import InactivityMonitor
 from gui.login import LoginPage, RegisterPage
 from gui.system_lock import SystemLock
@@ -36,6 +37,7 @@ class MainWindow(QMainWindow):
         self.lock_when_idle = ""
         self.focused = None
         self.exit_code = 0
+        self.failing = False        # After an unexpected error
 
         self.login_page = LoginPage()
         self.register_page = RegisterPage()
@@ -177,14 +179,22 @@ class MainWindow(QMainWindow):
         What has been written and not saved is lost.
         """
         self.monitor.stop()
-        self.inactivity_warning = None
-        for widget in QApplication.topLevelWidgets():
-            if widget is not self:
-                widget.close()
+        self._close_dialogs()
         self.vault_page.clear()
         self.runner.forget_answers()
         self.show_login(message)
         self.runner.run(self._logout, lambda _: self.system.allow_sleep(), self.fail)
+
+    def _close_dialogs(self):
+        """Closes everything but the window, without saving."""
+        self.inactivity_warning = None
+        for dialog in self.findChildren(SaveDialog):
+            dialog.saving = False       # Otherwise it would stay open
+        for dialog in self.findChildren(GoogleLoginDialog):
+            dialog.deleteLater()        # It may be about to open
+        for widget in QApplication.topLevelWidgets():
+            if widget is not self:
+                widget.close()
 
     def lock(self, message):
         """Closes the session, if any, when nobody is at the computer."""
@@ -480,15 +490,40 @@ class MainWindow(QMainWindow):
             self.fail(error)
 
     def fail(self, error):
-        """An unexpected error is never hidden: the program ends."""
+        """An unexpected error is never hidden: the program ends.
+
+        The session is closed before showing it, because the user may not be
+        at the computer.
+        """
         traceback.print_exception(error)
         self.exit_code = 1
+        if self.failing:    # The first one is already being shown
+            return
+        self.failing = True
         self.monitor.stop()
+        self.vault.cancel_google_login()
+        self.runner.forget_answers()
+        self._close_dialogs()
         self.vault_page.clear()
-        self.show_message("Unexpected error",
-                          f"PyCryptoVault will be closed.\n\n"
-                          f"{type(error).__name__}: {error}",
-                          QMessageBox.Icon.Critical, then=self.close)
+
+        def show(result):
+            if isinstance(result, Exception):   # Closing will try it again
+                traceback.print_exception(result)
+            self.system.allow_sleep()
+            self.show_message("Unexpected error",
+                              f"PyCryptoVault will be closed.\n\n"
+                              f"{type(error).__name__}: {error}",
+                              QMessageBox.Icon.Critical, then=self.close)
+
+        self.runner.run(self._logout, show, show)
+
+    def end(self):
+        """Forgets the session and ends the program."""
+        self.monitor.stop()
+        self.runner.stop()
+        self._logout()
+        self.system.allow_sleep()
+        self.closed.emit(self.exit_code)
 
     ### Inactivity
     def _warn_inactivity(self, seconds):
@@ -567,10 +602,6 @@ class MainWindow(QMainWindow):
             self.vault.cancel_google_login()
             event.ignore()
             return
-        self.monitor.stop()
         self.vault_page.clear()
-        self.runner.stop()
-        self._logout()
-        self.system.allow_sleep()
         event.accept()
-        self.closed.emit(self.exit_code)
+        self.end()

@@ -50,10 +50,12 @@ class TaskRunner(QObject):
             self._blocking -= 1
             if self._blocking == 0:
                 self.busy_changed.emit(False)
-        if generation == self._generation:
-            callback(result)
-        if blocking and self._blocking == 0:
-            self.idle.emit()
+        try:
+            if generation == self._generation:
+                callback(result)
+        finally:    # What was waiting, such as a lock, is always done
+            if blocking and self._blocking == 0:
+                self.idle.emit()
 
     def forget_answers(self):
         """Ignores the answers of what is still running, for another session."""

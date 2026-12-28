@@ -6,7 +6,8 @@ from locking import VaultBusyError
 from models import (ContainerNotFoundError, InvalidContainerNameError,
                     InvalidSecretNameError, SecretNotFoundError)
 from passwords import PasswordOptionsError
-from vault_app import DeletionError, FileCorruptedException, UserDeletedError
+from vault_app import (DeletionError, FileCorruptedException, SaveError,
+                       UserDeletedError)
 
 SESSION_TIMEOUT = 300   # Seconds without activity
 MAX_LOGIN_ATTEMPTS = 3
@@ -15,7 +16,7 @@ MAX_LOGIN_ATTEMPTS = 3
 USER_ERRORS = (ContainerNotFoundError, InvalidContainerNameError,
                InvalidSecretNameError, SecretNotFoundError,
                PasswordOptionsError, FileCorruptedException, UserDeletedError,
-               DeletionError, VaultBusyError)
+               DeletionError, SaveError, VaultBusyError)
 
 def delete_credentials():
     """Forgets the access to Google Drive.

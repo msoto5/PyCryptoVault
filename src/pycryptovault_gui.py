@@ -1,5 +1,6 @@
 import signal
 import sys
+import traceback
 
 try:
     from PySide6.QtWidgets import QApplication
@@ -10,6 +11,19 @@ except ImportError as e:
 from gui.single_instance import SingleInstance
 from gui.window import MainWindow
 from vault_app import PyCryptoVault, VaultFileManager
+
+def error_handler(window):
+    """Returns what to do with the errors that nobody expects. Without it, Qt
+    only prints them and the program continues."""
+    def handle(kind, error, trace):
+        try:
+            window.fail(error)
+        except Exception as e:      # Not even the error can be shown
+            traceback.print_exception(e)
+            window.exit_code = 1
+            window.end()
+
+    return handle
 
 def main():
     app = QApplication(sys.argv)
@@ -28,10 +42,12 @@ def main():
     window = MainWindow(PyCryptoVault())
     window.closed.connect(app.exit)
     instance.show_requested.connect(window.bring_to_front)
+    sys.excepthook = error_handler(window)
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, lambda *_: window.close())
     window.show()
     code = app.exec()
+    sys.excepthook = sys.__excepthook__
     instance.release()
     return code
 

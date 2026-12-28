@@ -33,6 +33,12 @@ class MissingFileError(FileCorruptedException):
 class DeletionError(Exception):
     """Raised when the files of a user could not be deleted."""
 
+class SaveError(Exception):
+    """Raised when the data could not be written. The previous one is kept."""
+
+    def __init__(self, error):
+        super().__init__(f"The data could not be saved: {error}")
+
 class UserDeletedError(Exception):
     """Raised when another session has deleted the user."""
 
@@ -52,22 +58,35 @@ class VaultFileManager:
 
 
     @staticmethod
-    def _write_file(path: str, data: bytes):
+    @contextmanager
+    def _explain_write_errors():
+        try:
+            yield
+        except OSError as e:
+            raise SaveError(e) from e
+
+    @classmethod
+    def _write_file(cls, path: str, data: bytes):
         """Replaces a file atomically. Only the owner can read it.
 
         If the program stops halfway, the previous file is kept intact.
+
+        Raises:
+            SaveError: If it cannot be written, for example with a full disk.
         """
-        # mkstemp creates the file with permissions 0600
-        fd, temp_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
-        try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(temp_path, path)
-        except BaseException:
-            os.remove(temp_path)
-            raise
+        with cls._explain_write_errors():
+            # mkstemp creates the file with permissions 0600
+            fd, temp_path = tempfile.mkstemp(dir=os.path.dirname(path),
+                                             prefix=".tmp-")
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(temp_path, path)
+            except BaseException:
+                os.remove(temp_path)
+                raise
 
     @staticmethod
     def _context(kind: str, identifier: str) -> bytes:
@@ -169,24 +188,25 @@ class VaultFileManager:
         }
 
         data_dir = os.path.dirname(user_dir)
-        os.makedirs(data_dir, mode=0o700, exist_ok=True)
-        # mkdtemp creates the folder with permissions 0700
-        temp_dir = tempfile.mkdtemp(dir=os.path.dirname(data_dir),
-                                    prefix=".register-")
-        try:
-            new_dir = os.path.join(temp_dir, "new")
-            os.mkdir(new_dir, 0o700)
-            os.mkdir(os.path.join(new_dir, ".keys"), 0o700)
-            for path, data in contents.items():
-                cls._write_file(
-                    os.path.join(new_dir, os.path.relpath(path, user_dir)), data)
-            if os.path.exists(user_dir):    # See has_user_data
-                os.rename(user_dir, os.path.join(temp_dir, "old"))
-            os.rename(new_dir, user_dir)
-            logging.debug("User directory created: %s", user_dir)
-        finally:
-            # If something is left, it has nothing useful
-            shutil.rmtree(temp_dir, ignore_errors=True)
+        with cls._explain_write_errors():
+            os.makedirs(data_dir, mode=0o700, exist_ok=True)
+            # mkdtemp creates the folder with permissions 0700
+            temp_dir = tempfile.mkdtemp(dir=os.path.dirname(data_dir),
+                                        prefix=".register-")
+            try:
+                new_dir = os.path.join(temp_dir, "new")
+                os.mkdir(new_dir, 0o700)
+                os.mkdir(os.path.join(new_dir, ".keys"), 0o700)
+                for path, data in contents.items():
+                    cls._write_file(
+                        os.path.join(new_dir, os.path.relpath(path, user_dir)), data)
+                if os.path.exists(user_dir):    # See has_user_data
+                    os.rename(user_dir, os.path.join(temp_dir, "old"))
+                os.rename(new_dir, user_dir)
+                logging.debug("User directory created: %s", user_dir)
+            finally:
+                # If something is left, it has nothing useful
+                shutil.rmtree(temp_dir, ignore_errors=True)
 
     @classmethod
     def read_salt(cls, username):
@@ -338,6 +358,9 @@ class VaultFileManager:
         except FileNotFoundError:
             if raise_error:
                 raise FileNotFoundError(f"Container file not found: {path}")
+        except OSError as e:
+            raise DeletionError("The container has been deleted, but its "
+                                f"encrypted file is still in {path}: {e}") from e
 
     @classmethod
     def delete_user(cls, username):

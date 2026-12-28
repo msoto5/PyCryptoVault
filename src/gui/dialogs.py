@@ -11,7 +11,7 @@ from passwords import (CHARACTER_SETS, DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH,
                        PasswordOptionsError, generate_password)
 from session import check_secret_name
 
-class _SaveDialog(QDialog):
+class SaveDialog(QDialog):
     """Dialog that stays open until its data has been saved."""
 
     submitted = Signal(tuple)
@@ -79,7 +79,7 @@ class GoogleLoginDialog(QDialog):
         layout.addWidget(self.message)
         layout.addWidget(self.buttons)
 
-class ContainerDialog(_SaveDialog):
+class ContainerDialog(SaveDialog):
     def __init__(self, parent=None):
         super().__init__("New container", parent)
         self.name = QLineEdit()
@@ -88,7 +88,7 @@ class ContainerDialog(_SaveDialog):
     def data(self):
         return (self.name.text(),)
 
-class SecretDialog(_SaveDialog):
+class SecretDialog(SaveDialog):
     """Adds or edits a secret, whose content is written or generated."""
 
     copy_requested = Signal(str)
