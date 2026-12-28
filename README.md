@@ -47,10 +47,35 @@ git clone https://github.com/msoto5/PyCryptoVault.git
 cd PyCryptoVault
 python3 -m venv .venv
 source .venv/bin/activate
+```
+
+Then install the window, which includes the terminal client:
+
+```bash
+python -m pip install -r requirements-gui.txt
+sudo apt install xclip libxcb-cursor0     # Debian and Ubuntu: to copy secrets, and for X11
+```
+
+Or only the terminal client, which needs fewer packages:
+
+```bash
 python -m pip install -r requirements.txt
 ```
 
 ## Usage
+
+Both clients use the same users and data, and can be open at the same time. Run them from the `src` folder, with the virtual environment activated.
+
+### Window
+
+```bash
+cd src
+python pycryptovault_gui.py
+```
+
+Choose **Create a new user**, and then create your first container. The manual explains [everything that the window can do](docs/user-manual.md#graphical-interface).
+
+### Terminal
 
 ```bash
 cd src
@@ -65,14 +90,6 @@ python pycryptovault.py -u alice register
 python pycryptovault.py -u alice create-container web
 python pycryptovault.py -u alice add-secret web
 python pycryptovault.py -u alice show-container web
-```
-
-To use the [graphical interface](docs/user-manual.md#graphical-interface), install its requirements from the project folder and open it:
-
-```bash
-python -m pip install -r requirements-gui.txt
-cd src
-python pycryptovault_gui.py
 ```
 
 The [user manual](docs/user-manual.md) explains every command, how to set up Google Drive and how to run the demo.
