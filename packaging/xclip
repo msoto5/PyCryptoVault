@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the xclip of the AppImage with its libraries, which nothing else uses
+here=$(dirname "$(readlink -f "$0")")
+LD_LIBRARY_PATH="$here/lib" exec "$here/xclip-program" "$@"

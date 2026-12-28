@@ -1,0 +1,36 @@
+# Everything that the AppImage includes besides the Python packages, and the
+# tool that creates it: SHA-256 and address. See "AppImage" in docs/development.md
+
+# Python
+ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7 https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+
+# AppImage
+2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+
+# Libraries of Debian 12 that Qt needs on X11, and that are not always installed
+a4b3c32dc008275ffcacccc1c77c030f01aad38e232e05d5ad116b76656c607c https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/x/xcb-util-cursor/libxcb-cursor0_0.1.4-1_amd64.deb
+f323194cb04cd4e5ae064fafec39db6dcf8a431cbd65a0bc53fa6c359862d8ff https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/x/xcb-util-wm/libxcb-icccm4_0.4.1-1.1_amd64.deb
+a475522faef7672ca065fdcd2594bc755bfcc4d819909f9d944e8c002b4460d1 https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/x/xcb-util-image/libxcb-image0_0.4.0-2_amd64.deb
+aed1436db9a3e63b10d00c4ed16248b5c82b5dd2963a83a761f406af65eb4b49 https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/x/xcb-util-keysyms/libxcb-keysyms1_0.4.0-1+b2_amd64.deb
+be4b38a63e65c84e2f1322f044d05a9baa677e0f3dc68b742a0a109a3ff40ae9 https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/x/xcb-util-renderutil/libxcb-render-util0_0.3.9-1+b1_amd64.deb
+4c48af51fb2ac1be0490067e7450aeda27bf6c6c395165de02199eee4835336f https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/x/xcb-util/libxcb-util1_0.4.0-1+b1_amd64.deb
+e0d0e31db4d72e2f7246d40edc6bd75e0249ae3138839e60a268db7da40a6ae2 https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/libx/libxcb/libxcb-shape0_1.15-1_amd64.deb
+1dc2f0de8576b1855b451a7e2a7163ecb5be08f8384f49655414714b48f6fa1b https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/libx/libxcb/libxcb-xkb1_1.15-1_amd64.deb
+
+# Keyboard on X11, for the same reason. Both have to be the same version
+9b34d760f0ca0f125419a6becc6492c489f0371953ef42caad3401199a497ff5 https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/libx/libxkbcommon/libxkbcommon-x11-0_1.5.0-1_amd64.deb
+e3fe045b9a33a101de1c5a912a4a10928db055c3f68930f47eccbb44d7c7d54e https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/libx/libxkbcommon/libxkbcommon0_1.5.0-1_amd64.deb
+
+# xclip and its libraries
+1a5be83e7062113187f0bb14da3832827fb0adc59bda1e54b8db318d2c39c6a2 https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/x/xclip/xclip_0.13-2_amd64.deb
+821e1cdd50bb64cf7429802f709f5d063c71ba745f12b4c7fcbcf022403fb0b0 https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/libx/libxmu/libxmu6_1.1.3-3_amd64.deb
+f736fe003286af34935460662f52d32267703d6a1931580ca01641aedf00e8dd https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/libx/libxt/libxt6_1.2.1-1.1_amd64.deb
+22a420890489023346f30fecef14ea900a0788e7bf959ef826aabb83944fccfb https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/libs/libsm/libsm6_1.2.3-1_amd64.deb
+452796e565c9d42386bd59990000ae9c37d85e142e00ee2b14df0787e2bbf970 https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/libi/libice/libice6_1.0.10-1_amd64.deb
+bb31cc8b40f962a85b2cec970f7f79cc704a1ae4bad24257a822055404b2c60b https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/libb/libbsd/libbsd0_0.11.7-2_amd64.deb
+03539fd30c509e27101d13a56e52eda9062bdf1aefe337c07ab56def25a13eab https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/libm/libmd/libmd0_1.0.4-2_amd64.deb
+
+# Source code of xclip: its license (GPL) requires publishing it with the program
+ca5b8804e3c910a66423a882d79bf3c9450b875ac8528791fb60ec9de667f758 https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/x/xclip/xclip_0.13.orig.tar.gz
+39cd33300a7055a2fb3c23ca5aebdc8361b6f1d6eb9f015c97e48b454f9cd6fe https://snapshot.debian.org/archive/debian/20261215T000000Z/pool/main/x/xclip/xclip_0.13-2.debian.tar.xz

@@ -42,11 +42,16 @@ class Clipboard:
         Raises:
             ClipboardError: If the text could not be copied.
         """
-        # In its own session, it is not stopped by Ctrl+C or a closed terminal
+        # In its own session, it is not stopped by Ctrl+C or a closed terminal.
+        # An AppImage is mounted while some process has a descriptor open that
+        # it gives to the program. Without it, closing PyCryptoVault would leave
+        # this process without files, not even xclip. Python does not share any
+        # other descriptor, because it opens them as not inheritable.
         process = subprocess.Popen(
             [sys.executable, "-I", os.path.abspath(__file__), str(MAX_SECONDS)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, start_new_session=True)
+            stderr=subprocess.DEVNULL, start_new_session=True,
+            close_fds="APPIMAGE" not in os.environ)
         with process.stdout:
             with suppress(BrokenPipeError), process.stdin:
                 process.stdin.write(text.encode())

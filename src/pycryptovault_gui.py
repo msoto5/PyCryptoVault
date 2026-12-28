@@ -1,9 +1,11 @@
 import signal
 import sys
 import traceback
+from pathlib import Path
 
 try:
     from PySide6.QtCore import Qt
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication, QMessageBox
 except ImportError as e:
     sys.exit(f"The graphical interface is not available: {e}\n"
@@ -33,7 +35,8 @@ def main():
     session.protect_memory()
     app = QApplication(sys.argv)
     app.setApplicationName("PyCryptoVault")
-    app.setDesktopFileName("pycryptovault")
+    app.setDesktopFileName("pycryptovault")     # On Wayland, it has the icon
+    app.setWindowIcon(QIcon(str(Path(__file__).parent / "gui" / "pycryptovault.svg")))
     app.setQuitOnLastWindowClosed(False)    # The window decides when to end
 
     instance = SingleInstance(VaultFileManager.DATA_PATH)

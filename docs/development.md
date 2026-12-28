@@ -42,6 +42,7 @@ flowchart TD
 | [`watch.py`](../src/watch.py) | `SessionWatch`, which notices if the computer has been locked or suspended |
 | [`paths.py`](../src/paths.py) | Where the data is, following the XDG specification |
 | [`migration.py`](../src/migration.py) | `migrate`, which moves the data of version 1.0. Both clients call it before anything else |
+| [`appimage.py`](../src/appimage.py) | The start of the AppImage: opens one of the clients, or adds the program to the applications menu |
 | [`backup.py`](../src/backup.py) | `BackupManager`, the backup to Google Drive with the official Google libraries |
 
 ### Data model
@@ -172,6 +173,26 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - There is one window for each data folder. A lock file, which the system releases if the program ends, decides which one is the first. The next ones ask it to show itself through a local socket that only the user can open.
 - An unexpected error is shown and closes the program, so it never continues in an unknown state. The session is closed before showing it, because there may be nobody at the computer. It includes the errors in the code that receives the answers, which Qt would only print. If the access to Google Drive cannot be deleted when closing, the window ends anyway, and the program says it before returning an error code. A failed write, for example with a full disk, is an expected error: the dialog stays open and can be tried again.
 
+### AppImage
+
+[`packaging/build_appimage.sh`](../packaging/build_appimage.sh) creates it in `dist/`, and [`check_appimage.py`](../packaging/check_appimage.py) uses the result as a user would do, with a virtual screen:
+
+```bash
+packaging/build_appimage.sh 1.2.0
+packaging/check_appimage.py dist/PyCryptoVault-1.2.0-x86_64.AppImage
+```
+
+- It includes a normal Python instead of using PyInstaller, because the clipboard process is started with `sys.executable`. It is the one of [python-build-standalone](https://github.com/astral-sh/python-build-standalone), which works in any folder.
+- Everything that is downloaded is in [`downloads.txt`](../packaging/downloads.txt), with its version and SHA-256. The Python packages are the ones in `requirements-gui.txt`. **Dependabot does not update `downloads.txt`**: look for a new version of Python 3.13 before each release, because OpenSSL and SQLite are inside it.
+- An AppImage is mounted while the program that opened it is running, but the clipboard is cleared after closing PyCryptoVault. Without its files, the clipboard process could not run `xclip` to replace the secret, and GNOME would keep it. For that reason that process inherits the descriptor that keeps the AppImage mounted.
+- It includes `xclip` and some X11 libraries that Qt needs and that a desktop may not have. The rest, such as `libEGL` and `fontconfig`, are in every desktop, and have to be the ones of the system to work with its graphics driver and its fonts. `xclip` is the one of the system if it is installed.
+- `libxkbcommon-x11` only works with its own version of `libxkbcommon`: Qt crashed when one was included and the other was the one of the system. Both are included, and only used on X11 if the system does not have the first one.
+- The parts of Qt, Python and the Google library that are not used are removed. If the window starts to use another module of Qt, add it to the script.
+- Only the files in git are included, so private files in the project folder cannot end in it.
+- `--install` copies the program to `~/.local/bin`, so that the menu works after deleting the download. It never replaces or deletes something that is not an AppImage.
+- `xclip` has the GPL license, so its source code is published in the same release. [`THIRD_PARTY.md`](../packaging/THIRD_PARTY.md) lists the other licenses.
+- It needs glibc 2.34 or later, from 2021, because of the Qt packages.
+
 ### Memory
 
 - The secrets and the keys are in the memory of the program. If it crashes, the system could save all of it to the disk, so every process sets the limit of the core dumps (`RLIMIT_CORE`) to 1 byte before asking for a password. It is not 0 because Linux ignores that when the dumps are sent to a program such as `apport`, on Ubuntu, but with 1 it does not send them.
@@ -217,11 +238,11 @@ git tag -a v1.2.3 -m "PyCryptoVault v1.2.3"
 git push origin v1.2.3
 ```
 
-[`release.yml`](../.github/workflows/release.yml) runs the tests again, checks that the tag is in `main` and publishes the release, with [the same introduction](../.github/release-notes.md) for all of them and the list of pull requests. GitHub adds the source code. If something fails, nothing is published.
+[`release.yml`](../.github/workflows/release.yml) runs the tests again, checks that the tag is in `main`, [creates the AppImage](../.github/workflows/appimage.yml) and checks that it works, and publishes the release, with [the same introduction](../.github/release-notes.md) for all of them and the list of pull requests. GitHub adds the source code. If something fails, nothing is published.
 
 ## Possible improvements
 
 - Clipboard on WSL and on more Wayland desktops.
 - Other cloud services, such as OneDrive.
 - Export and import a single container.
-- An installable program, with its entry in the applications menu.
+- Updating the AppImage from the window.
