@@ -11,6 +11,7 @@ except ImportError as e:
 
 from gui.single_instance import SingleInstance
 from gui.window import MainWindow
+from session import protect_memory
 from vault_app import PyCryptoVault, VaultFileManager
 
 def error_handler(window):
@@ -27,6 +28,7 @@ def error_handler(window):
     return handle
 
 def main():
+    protect_memory()
     app = QApplication(sys.argv)
     app.setApplicationName("PyCryptoVault")
     app.setDesktopFileName("pycryptovault")

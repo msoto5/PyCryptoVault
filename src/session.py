@@ -1,5 +1,6 @@
 """Rules of a session that are the same for every client."""
 import os
+import resource
 
 import backup
 from locking import VaultBusyError
@@ -17,6 +18,17 @@ USER_ERRORS = (ContainerNotFoundError, InvalidContainerNameError,
                InvalidSecretNameError, SecretNotFoundError,
                PasswordOptionsError, FileCorruptedException, UserDeletedError,
                DeletionError, SaveError, VaultBusyError)
+
+def protect_memory():
+    """Prevents the system from saving the memory, which has secrets, if the
+    program crashes.
+
+    With a limit of 1 byte, Linux does not even give it to a crash reporter,
+    such as apport. With 0 it does.
+    """
+    maximum = resource.getrlimit(resource.RLIMIT_CORE)[1]
+    limit = 0 if maximum == 0 else 1    # It cannot be raised
+    resource.setrlimit(resource.RLIMIT_CORE, (limit, limit))
 
 def delete_credentials():
     """Forgets the access to Google Drive.

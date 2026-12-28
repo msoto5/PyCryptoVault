@@ -158,6 +158,10 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - There is one window for each data folder. A lock file, which the system releases if the program ends, decides which one is the first. The next ones ask it to show itself through a local socket that only the user can open.
 - An unexpected error is shown and closes the program, so it never continues in an unknown state. The session is closed before showing it, because there may be nobody at the computer. It includes the errors in the code that receives the answers, which Qt would only print. If the access to Google Drive cannot be deleted when closing, the window ends anyway, and the program says it before returning an error code. A failed write, for example with a full disk, is an expected error: the dialog stays open and can be tried again.
 
+### Memory
+
+- The secrets and the keys are in the memory of the program. If it crashes, the system could save all of it to the disk, so every process sets the limit of the core dumps (`RLIMIT_CORE`) to 1 byte before asking for a password. It is not 0 because Linux ignores that when the dumps are sent to a program such as `apport`, on Ubuntu, but with 1 it does not send them.
+
 ### Clipboard
 
 - In the terminal it is off by default (`--clipboard`), because other programs can read the clipboard.

@@ -4,6 +4,7 @@ This file is also run as a separate process, which owns the clipboard and
 clears it on time even if PyCryptoVault is closed.
 """
 import os
+import resource
 import select
 import shutil
 import subprocess
@@ -104,3 +105,7 @@ def _hold(data, seconds):
 
 if __name__ == "__main__":
     sys.exit(_hold(sys.stdin.buffer.read(), float(sys.argv[1])))
+    # See protect_memory in session.py, which this process cannot import
+    maximum = resource.getrlimit(resource.RLIMIT_CORE)[1]
+    limit = 0 if maximum == 0 else 1
+    resource.setrlimit(resource.RLIMIT_CORE, (limit, limit))

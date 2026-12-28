@@ -984,6 +984,7 @@ def main():
     args = parse_args()
     with ending.handled():
         run(args)
+    session.protect_memory()
 
 def run(args):
     try:
