@@ -418,10 +418,10 @@ class AuthSystem:
 
     Attributes:
         USERNAME_VALID_CHARS (str): Regular expression for valid username characters.
-        USERNAME_TIP_CONTAINS (list): Tips for valid usernames.
+        USERNAME_RULES (dict): What a valid username needs, and how to check it.
         PASSWORD_MIN_LENGTH (int): Minimum length for passwords.
         SPECIAL_CHARS (str): Regular expression for special characters in passwords.
-        PASSWORD_TIP_CONTAINS (list): Tips for valid passwords.
+        PASSWORD_RULES (dict): What a valid password needs, and how to check it.
     """
     @classmethod
     def register(cls, username: str, password: str) -> User:
@@ -499,10 +499,12 @@ class AuthSystem:
         return User(username, sym_key, private_key)
 
     USERNAME_VALID_CHARS = r'^(?![0-9])[\w-]+$'
-    USERNAME_TIP_CONTAINS = [
-        "Only letters, numbers, '_' and '-'",
-        "It cannot start with a number",
-    ]
+    USERNAME_RULES = {
+        "Only letters, numbers, '_' and '-'":
+            lambda name: bool(re.fullmatch(r"[\w-]+", name)),
+        "It cannot start with a number":
+            lambda name: not re.match(r"[0-9]", name),
+    }
     @classmethod
     def validate_username(cls, username: str) -> bool:
         # Unlike match, it does not accept a line break at the end
@@ -510,29 +512,24 @@ class AuthSystem:
 
     PASSWORD_MIN_LENGTH = 10
     SPECIAL_CHARS = r'[!@#$%^&*()_+[\]{};:\'",.<>?/`~]'
-    PASSWORD_TIP_CONTAINS = [
-        f"At least {PASSWORD_MIN_LENGTH} characters",
-        "At least one lowercase letter, one uppercase letter, one digit and "
-        "one special character, such as ! @ # $ % & * ( ) _ . , ?",
-        "It cannot contain the username"
-    ]
+    PASSWORD_RULES = {
+        f"At least {PASSWORD_MIN_LENGTH} characters":
+            lambda password, _: len(password) >= AuthSystem.PASSWORD_MIN_LENGTH,
+        "At least one lowercase letter":
+            lambda password, _: bool(re.search(r'[a-z]', password)),
+        "At least one uppercase letter":
+            lambda password, _: bool(re.search(r'[A-Z]', password)),
+        "At least one digit":
+            lambda password, _: bool(re.search(r'[0-9]', password)),
+        "At least one special character, such as ! @ # $ % & * ( ) _ . , ?":
+            lambda password, _: bool(re.search(AuthSystem.SPECIAL_CHARS, password)),
+        "It cannot contain the username":
+            lambda password, username: username.lower() not in password.lower(),
+    }
     @classmethod
     def validate_password(cls, password: str, username: str) -> bool:
-        
-        password_criteria = [
-            bool(len(password) >= cls.PASSWORD_MIN_LENGTH),
-            bool(re.search(r'[a-z]', password)),
-            bool(re.search(r'[A-Z]', password)),
-            bool(re.search(r'[0-9]', password)),
-            bool(re.search(cls.SPECIAL_CHARS, password)),
-            bool(username.lower() not in password.lower())
-        ]
+        return all(rule(password, username) for rule in cls.PASSWORD_RULES.values())
 
-        if all(password_criteria):
-            return True
-
-        return False
-    
     @staticmethod
     def user_exists(username: str) -> bool:
         """A user with missing files also exists: see MissingFileError."""

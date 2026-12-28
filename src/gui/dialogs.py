@@ -4,8 +4,8 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog,
                                QLineEdit, QRadioButton, QSpinBox, QVBoxLayout,
                                QWidget)
 
-from gui.login import plain_label
 from gui.secret_field import SecretField
+from gui.style import Banner, Button, plain_label
 from models import InvalidSecretNameError
 from passwords import (CHARACTER_SETS, DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH,
                        PasswordOptionsError, generate_password)
@@ -21,13 +21,11 @@ class SaveDialog(QDialog):
         self.saving = False
         self.setMinimumWidth(440)
         self.form = QFormLayout()
-        self.message = plain_label()
-        font = self.message.font()
-        font.setBold(True)
-        self.message.setFont(font)
-        self.message.hide()
-        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save
-                                        | QDialogButtonBox.StandardButton.Cancel)
+        self.message = Banner()
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.save_button = Button("&Save", look="primary")
+        self.buttons.addButton(self.save_button,
+                               QDialogButtonBox.ButtonRole.AcceptRole)
         self.buttons.accepted.connect(self._submit)
         self.buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
@@ -35,6 +33,7 @@ class SaveDialog(QDialog):
         layout.addStretch()
         layout.addWidget(self.message)
         layout.addWidget(self.buttons)
+        self.save_button.setDefault(True)   # Only works inside the dialog
 
     def data(self):
         """Returns what the user has written, or raises why it is not valid."""
@@ -53,8 +52,7 @@ class SaveDialog(QDialog):
     def show_error(self, error):
         self.saving = False
         self.setEnabled(True)
-        self.message.setText(str(error))
-        self.message.show()
+        self.message.show_text(str(error), error=True)
         self.adjustSize()
 
     def finish(self):

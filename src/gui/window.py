@@ -14,6 +14,7 @@ from gui.dialogs import (ContainerDialog, GoogleLoginDialog, SaveDialog,
                          SecretDialog)
 from gui.inactivity import InactivityMonitor
 from gui.login import LoginPage, RegisterPage
+from gui.style import Button
 from gui.system_lock import SystemLock
 from gui.tasks import TaskRunner
 from gui.vault_page import VaultPage
@@ -39,6 +40,7 @@ class MainWindow(QMainWindow):
         self.close_when_idle = False
         self.terminating = False    # The system has asked the program to end
         self.lock_when_idle = ""
+        self.lock_error = False     # Whether that message tells of a failure
         self.focused = None
         self.question = None        # The open one, if any
         self.exit_code = 0
@@ -86,9 +88,9 @@ class MainWindow(QMainWindow):
 
         self.login_page.other_requested.connect(self.show_register)
         self.login_page.submitted.connect(self.login)
-        self.register_page.other_requested.connect(self.show_login)
+        self.register_page.other_requested.connect(lambda: self.show_login())
         self.register_page.submitted.connect(self.register)
-        self.vault_page.logout_requested.connect(self.end_session)
+        self.vault_page.logout_requested.connect(lambda: self.end_session())
         self.vault_page.reload_requested.connect(lambda: self.load_containers())
         self.vault_page.container_selected.connect(self.load_container)
         self.vault_page.new_container_requested.connect(self.new_container)
@@ -105,16 +107,16 @@ class MainWindow(QMainWindow):
         self.show_login()
 
     ### Pages
-    def show_login(self, message=""):
+    def show_login(self, message="", error=False):
         self.register_page.clear_passwords()
         self.pages.setCurrentWidget(self.login_page)
-        self.login_page.open(message)
+        self.login_page.open(message, error)
         self.login_page.restore_button.hide()
         self.runner.run(
             self.vault.has_local_data,
             lambda found: self.login_page.restore_button.setVisible(not found),
-            lambda error: self.login_page.show_message(str(error)) if isinstance(
-                error, session.USER_ERRORS) else self.fail(error), blocking=False)
+            lambda e: self.login_page.message.show_text(str(e), error=True)
+            if isinstance(e, session.USER_ERRORS) else self.fail(e), blocking=False)
 
     def show_register(self):
         self.login_page.clear_passwords()
@@ -148,7 +150,7 @@ class MainWindow(QMainWindow):
         elif isinstance(error, FileCorruptedException) and self.vault.user:
             self._offer_deletion(error)
             return
-        self.login_page.open(f"Login failed: {error}")
+        self.login_page.open(f"Login failed: {error}", error=True)
 
     def _offer_deletion(self, error):
         """The password is right, but the data cannot be read."""
@@ -158,12 +160,12 @@ class MainWindow(QMainWindow):
         self._confirm_user_deletion(
             f"Login failed: {error}\n\nWithout a backup, this user can only be "
             f"deleted. Delete '{self.vault.user.username}' and all their containers?",
-            otherwise=lambda: self.end_session(f"Login failed: {error}"))
+            otherwise=lambda: self.end_session(f"Login failed: {error}", error=True))
 
     def register(self, username, password):
         def failed(error):
             if isinstance(error, (AuthException, *session.USER_ERRORS)):
-                self.register_page.open(f"Registration failed: {error}")
+                self.register_page.open(f"Registration failed: {error}", error=True)
             else:
                 self.fail(error)
 
@@ -173,23 +175,27 @@ class MainWindow(QMainWindow):
     def start_session(self):
         self.failed_attempts = 0
         self.vault_page.clear()
-        self.vault_page.user_label.setText(f"User: {self.vault.user.username}")
+        self.vault_page.set_user(self.vault.user.username)
         self.pages.setCurrentWidget(self.vault_page)
         self.vault_page.container_list.setFocus()
         self.monitor.start()
         self.system.delay_sleep()
         self.load_containers()
 
-    def end_session(self, message=""):
+    def end_session(self, message="", error=False):
         """Closes everything that belongs to the user and forgets the keys.
 
         What has been written and not saved is lost.
+
+        Args:
+            message: Why, for the login page.
+            error: Whether it tells of a failure.
         """
         self.monitor.stop()
         self._close_dialogs()
         self.vault_page.clear()
         self.runner.forget_answers()
-        self.show_login(message)
+        self.show_login(message, error)
         self.runner.run(self._logout, lambda _: self.system.allow_sleep(), self.fail)
 
     def _close_dialogs(self):
@@ -204,20 +210,25 @@ class MainWindow(QMainWindow):
             if widget is not self:
                 widget.close()
 
-    def lock(self, message):
+    def lock(self, message, error=False):
         """Closes the session, if any, when nobody is at the computer."""
         if self.runner.busy:    # A save is never interrupted
-            self.lock_when_idle = message
+            self.lock_when_idle, self.lock_error = message, False
             self._hide_secrets()
             self._cancel_link()
         elif self.monitor.active:
-            self.end_session(message)
+            self.end_session(message, error)
         elif not self.failing:      # Otherwise it is already closed
             self.login_page.clear_passwords()
             self.register_page.clear_passwords()
             if self.question:
                 self.question.close()
             self._forget_drive()
+
+    def _add_to_lock(self, failure):
+        """The session is about to be closed, and its messages with it."""
+        self.lock_when_idle += failure
+        self.lock_error = True
 
     def _forget_drive(self):
         """Without a session nobody will log out, for example after trying to
@@ -342,7 +353,8 @@ class MainWindow(QMainWindow):
         box = QMessageBox(QMessageBox.Icon.Warning, accept, question, parent=self)
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setInformativeText(details)
-        accepted = box.addButton(accept, QMessageBox.ButtonRole.DestructiveRole)
+        accepted = Button(accept, look="danger")
+        box.addButton(accepted, QMessageBox.ButtonRole.DestructiveRole)
         cancel = box.addButton(QMessageBox.StandardButton.Cancel)
         box.setDefaultButton(cancel)
         box.setEscapeButton(cancel)
@@ -369,7 +381,7 @@ class MainWindow(QMainWindow):
         def failed(error):
             if (isinstance(error, DeletionError)
                     or self.pages.currentWidget() is not self.vault_page):
-                self.end_session(str(error))
+                self.end_session(str(error), error=True)
             else:
                 self.show_error(error)
 
@@ -392,7 +404,7 @@ class MainWindow(QMainWindow):
             if not isinstance(error, LoginCanceledError):
                 self.show_error(error)
             elif self.lock_when_idle:
-                self.lock_when_idle += DRIVE_NOT_DONE
+                self._add_to_lock(DRIVE_NOT_DONE)
             self._forget_drive()
 
         def done(result):
@@ -442,7 +454,7 @@ class MainWindow(QMainWindow):
     def _continue_drive(self, step):
         """Does the next step, unless the session is about to be closed."""
         if self.lock_when_idle:
-            self.lock_when_idle += DRIVE_NOT_DONE
+            self._add_to_lock(DRIVE_NOT_DONE)
         elif not self.close_when_idle:
             step()
 
@@ -498,7 +510,7 @@ class MainWindow(QMainWindow):
 
         def failed(error):
             if isinstance(error, OldDataLeftError):
-                self.end_session(f"{error} Log in again.")
+                self.end_session(f"{error} Log in again.", error=True)
                 return
             self.show_error(error)
             self._forget_drive()
@@ -567,11 +579,10 @@ class MainWindow(QMainWindow):
     def show_error(self, error):
         self._report_if_terminating(error)
         if isinstance(error, UserDeletedError):
-            self.end_session(f"{error} The session has been closed.")
+            self.end_session(f"{error} The session has been closed.", error=True)
         elif (isinstance(error, (*session.USER_ERRORS, BackupError))
                 and self.lock_when_idle):
-            # The session is about to be closed, and its messages with it
-            self.lock_when_idle += f"\nThe last operation failed: {error}"
+            self._add_to_lock(f"\nThe last operation failed: {error}")
         elif isinstance(error, (*session.USER_ERRORS, BackupError)):
             self.show_message("Error", str(error))
         else:
@@ -654,7 +665,7 @@ class MainWindow(QMainWindow):
         """Does what had to wait for the operation that has just ended."""
         if self.lock_when_idle:
             message, self.lock_when_idle = self.lock_when_idle, ""
-            self.lock(message)
+            self.lock(message, self.lock_error)
             if self.runner.busy:
                 return
         if self.close_when_idle:

@@ -117,19 +117,22 @@ cd src
 python pycryptovault_gui.py
 ```
 
+When you create a user, the requirements of the username and the password are marked while you write.
+
 The containers are on the left, and the secrets of the selected one on the right. Use **Show**, Enter, Space or a double click to show or hide the selected secret. It is also hidden when you choose another one or minimize the window. On Wayland this can take a few seconds.
 
-- **New container**, **New secret**, **Edit** and **Delete** change the vault. Deleting always asks first.
+- **New container**, **New secret**, **Edit** and **Delete** change the vault. To delete the whole container, use the button with three dots next to its name. Deleting always asks first.
 - When writing a secret, its content is hidden unless you choose **Show content**. It is hidden again, without losing it, if you minimize the window. **Generate a random password** saves a new password without showing it. When editing, it replaces the previous content, which cannot be recovered.
 - `Ctrl+C` or **Copy** copies the selected secret, even if it is hidden. The clipboard is cleared within 10 seconds, also if you close the window. It needs `xclip`, and has the same [risks and limits](#clipboard) as in the terminal.
 - If the data cannot be saved, for example because the disk is full, the dialog stays open with what you have written, so that you can try again.
 - If a secret has been changed in another session while you were editing it, there is a warning and nothing is overwritten.
 - **Google Drive** links the account, makes a backup or restores it, as explained [below](#google-drive). While the browser is open, you can cancel. On a computer without data, the login page has a button to restore the backup.
-- **User > Delete user** deletes the user and all their containers, but not the backup in Google Drive. If the data is damaged and you cannot log in, the window offers it after checking the password.
-- **Refresh** (`F5`) loads the changes made in other sessions, for example in the terminal.
+- The button with your username has **Log out** and **Delete user**, which deletes the user and all their containers, but not the backup in Google Drive. If the data is damaged and you cannot log in, the window offers it after checking the password.
+- The button with two arrows (`F5`) loads the changes made in other sessions, for example in the terminal.
 - After 4 and a half minutes without activity there is a warning, and 30 seconds later the session closes. Press any key or move the mouse to continue.
 - The session also closes when you lock the screen or suspend the computer. It needs `systemd` and a desktop that tells it that the screen is locked, such as GNOME or KDE Plasma.
 - Only one window can be open. If you open it again, the first one is shown. On GNOME, a notification may appear instead of the window.
+- The window follows the theme of the system, light or dark.
 - Other programs can take screenshots of the window. PyCryptoVault cannot prevent it.
 
 ## Google Drive

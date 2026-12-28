@@ -1,16 +1,11 @@
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLineEdit,
                                QPushButton, QVBoxLayout, QWidget)
 
+from gui.style import Banner, Button, IconLabel, Rule, heading, plain_label
 from vault_app import AuthSystem
 
 FORM_WIDTH = 380
-
-def plain_label(text=""):
-    """Label that never interprets its text as HTML."""
-    label = QLabel(text, wordWrap=True)
-    label.setTextFormat(Qt.TextFormat.PlainText)
-    return label
 
 class _Form(QWidget):
     """Centered column with a title, some fields, a message and two buttons."""
@@ -20,23 +15,14 @@ class _Form(QWidget):
 
     def __init__(self, title, accept, other, parent=None):
         super().__init__(parent)
-        heading = plain_label(title)
-        font = heading.font()
-        font.setPointSizeF(font.pointSizeF() * 1.6)
-        font.setBold(True)
-        heading.setFont(font)
-
         self.username = QLineEdit()
         self.password = QLineEdit(echoMode=QLineEdit.EchoMode.Password)
         self.fields = QFormLayout()
         self.fields.addRow("&Username:", self.username)
         self.fields.addRow("&Password:", self.password)
-        self.message = plain_label()
-        font = self.message.font()
-        font.setBold(True)
-        self.message.setFont(font)
+        self.message = Banner()
 
-        self.accept_button = QPushButton(accept, default=True)
+        self.accept_button = Button(accept, look="primary", default=True)
         self.accept_button.clicked.connect(self.submit)
         self.other_button = QPushButton(other, flat=True)
         self.other_button.clicked.connect(self.other_requested)
@@ -45,12 +31,14 @@ class _Form(QWidget):
         column.setFixedWidth(FORM_WIDTH)
         self.column = QVBoxLayout(column)
         self.column.setSpacing(12)
-        self.column.addWidget(heading)
+        row = QHBoxLayout()
+        row.addWidget(IconLabel("lock", 24))
+        row.addWidget(heading(title), 1)
+        self.column.addLayout(row)
         self.column.addLayout(self.fields)
         self.column.addWidget(self.message)
         self.column.addWidget(self.accept_button)
         self.column.addWidget(self.other_button)
-        self.message.hide()
 
         outer = QHBoxLayout(self)
         outer.addStretch()
@@ -60,24 +48,20 @@ class _Form(QWidget):
     def passwords(self):
         return [self.password]
 
-    def open(self, message=""):
+    def open(self, message="", error=False):
         self.clear_passwords()
-        self.show_message(message)
+        self.message.show_text(message, error)
         (self.password if self.username.text() else self.username).setFocus()
 
     def clear_passwords(self):
         for field in self.passwords():
             field.clear()
 
-    def show_message(self, text):
-        self.message.setText(text)
-        self.message.setVisible(bool(text))
-
     def submit(self):
         username, password = self.username.text(), self.password.text()
         error = self.check(username, password)
         self.clear_passwords()
-        self.show_message(error)
+        self.message.show_text(error, error=True)
         if error:
             self.password.setFocus()
         else:
@@ -110,14 +94,40 @@ class RegisterPage(_Form):
         self.password.returnPressed.connect(self.confirmation.setFocus)
         self.confirmation.returnPressed.connect(self.submit)
 
-        def as_list(tips):
-            return "\n".join(f"\u2022 {tip}" for tip in tips)
-
+        self.username_rules = {Rule(text): is_met for text, is_met
+                               in AuthSystem.USERNAME_RULES.items()}
+        self.password_rules = {Rule(text): is_met for text, is_met
+                               in AuthSystem.PASSWORD_RULES.items()}
+        self.same = Rule("Both passwords are the same")
+        self.fields.insertRow(1, self._as_list(self.username_rules))
+        self.fields.insertRow(3, self._as_list(self.password_rules))
+        self.fields.addRow(self._as_list([self.same]))
         self.column.insertWidget(2, plain_label(
-            "Username:\n" + as_list(AuthSystem.USERNAME_TIP_CONTAINS)
-            + "\n\nPassword:\n" + as_list(AuthSystem.PASSWORD_TIP_CONTAINS)
-            + "\n\nThe password cannot be recovered. If you forget it, the "
-              "secrets are lost."))
+            "The password cannot be recovered. If you forget it, the secrets "
+            "are lost."))
+        for field in (self.username, self.password, self.confirmation):
+            field.textChanged.connect(self._check_rules)
+
+    @staticmethod
+    def _as_list(rules):
+        box = QWidget()
+        column = QVBoxLayout(box)
+        column.setContentsMargins(4, 0, 0, 4)
+        column.setSpacing(2)
+        for rule in rules:
+            column.addWidget(rule)
+        return box
+
+    def _check_rules(self):
+        username, password = self.username.text(), self.password.text()
+        for rule, is_met in self.username_rules.items():
+            rule.set_met(is_met(username) if username else None)
+        for rule, is_met in self.password_rules.items():
+            # Without a username, one of them cannot be checked yet
+            rule.set_met(is_met(password, username or password + " ")
+                         if password else None)
+        repeated = self.confirmation.text()
+        self.same.set_met(repeated == password if repeated else None)
 
     def passwords(self):
         return [self.password, self.confirmation]
