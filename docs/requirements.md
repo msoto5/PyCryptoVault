@@ -9,11 +9,11 @@ This is an English summary of the original requirements document, written in Spa
 | Authenticate the user before giving access to the vault | Password login. Only restoring a backup on a computer without data skips it, and the restored files are still encrypted |
 | Keep the database encrypted on disk at all times | Containers and their index use AES-256-GCM. Secrets are only decrypted in memory |
 | Prevent offline brute-force attacks | PBKDF2 with 1,000,000 iterations and a salt for each user, plus password rules |
-| Create, edit and delete containers | Commands and menu options. Secrets can be added, edited and deleted one by one |
+| Create, edit and delete containers | Commands, menu options and the window. Secrets can be added, edited and deleted one by one |
 | View the content of a container from the command line | `show-container`, in a separate screen or with `--print` |
 | Identify containers by name and by numeric identifier | By name and by UUID, instead of a plain number |
 | Store the database in the cloud (Google Drive or OneDrive) | Google Drive |
-| Recover the database if the local copy is lost | `load-backup-from-google-drive` |
+| Recover the database if the local copy is lost | `load-backup-from-google-drive`, or the button in the login page of the window |
 
 ## Non-functional requirements
 
@@ -36,4 +36,4 @@ This is an English summary of the original requirements document, written in Spa
 | Feature | State |
 | --- | --- |
 | A different encryption key for each container | Done |
-| Graphical interface | Not done |
+| Graphical interface | Done, with everything that the menu can do. See the [user manual](user-manual.md#graphical-interface) |

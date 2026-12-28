@@ -9,7 +9,12 @@ It started as a lab project for the Cybersecurity course at Universidad Autónom
 > [!WARNING]
 > This is an educational project. It has only been audited by an LLM. Do not use it as your only password manager.
 
-##### Example of a container with three secrets
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/window-dark.png">
+  <img alt="The window, with the containers on the left and the secrets of the selected one on the right" src="docs/images/window-light.png" width="760">
+</picture>
+
+##### The same container in the terminal
 
 ```text
 Container 'web'
@@ -110,7 +115,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-The tests do not need a Google account and never use the network or your real data. GitHub Actions runs them on every pull request, and Dependabot keeps the dependencies up to date.
+The tests do not need a Google account and never use the network or your real data. Some of them are skipped if `xclip`, `Xvfb` or `dbus-daemon` are not installed. GitHub Actions runs all of them on every pull request, and Dependabot keeps the dependencies up to date.
 
 ## Documentation
 

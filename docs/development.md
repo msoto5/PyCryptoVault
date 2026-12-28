@@ -8,6 +8,8 @@ flowchart TD
     Desktop([Desktop]) <--> Window["pycryptovault_gui.py and gui/<br/>window"]
     Window --> PyCryptoVault
     Window --> Session
+    Window --> Passwords
+    Window --> Clipboard
     Client --> PyCryptoVault
     Client --> Session["session.py"]
     Client --> Passwords["passwords.py"]
@@ -192,7 +194,7 @@ The tests are in [`tests/`](../tests) and use a temporary folder instead of the 
 
 The clipboard tests use a virtual screen, never the real clipboard. They need `xclip` and `Xvfb` (`sudo apt install xclip xvfb`), and are skipped without them. GitHub Actions installs both.
 
-The window is tested without a screen, with the `offscreen` platform of Qt.
+The window is tested without a screen, with the `offscreen` platform of Qt. The test of the primary selection uses `Xvfb`, and the ones of the screen lock use a private bus with an imitation of `systemd-logind`, which needs `dbus-daemon`. They are skipped without them.
 
 Google Drive is replaced by a server in memory, but the Google client library is the real one.
 

@@ -39,7 +39,7 @@ If `-u` is not given, commands ask for the username. All of them ask for the pas
 
 ### Several sessions at the same time
 
-The same user can have several sessions open, for example in two terminals. If a secret has been changed or deleted in another session, PyCryptoVault shows an error instead of overwriting it. If the user has been deleted, the session closes.
+The same user can have several sessions open, for example in the window and in a terminal. If a secret has been changed or deleted in another session, PyCryptoVault shows an error instead of overwriting it. If the user has been deleted, the session closes.
 
 Do not keep the data in a network folder or in one synchronized between computers: there PyCryptoVault cannot protect it from simultaneous changes.
 
@@ -117,13 +117,19 @@ cd src
 python pycryptovault_gui.py
 ```
 
+To copy secrets it also needs `xclip`, and on X11 Qt needs `libxcb-cursor0`. On Debian and Ubuntu:
+
+```bash
+sudo apt install xclip libxcb-cursor0
+```
+
 When you create a user, the requirements of the username and the password are marked while you write.
 
 The containers are on the left, and the secrets of the selected one on the right. Use **Show**, Enter, Space or a double click to show or hide the selected secret. It is also hidden when you choose another one or minimize the window. On Wayland this can take a few seconds.
 
 - **New container**, **New secret**, **Edit** and **Delete** change the vault. To delete the whole container, use the button with three dots next to its name. Deleting always asks first.
 - When writing a secret, its content is hidden unless you choose **Show content**. It is hidden again, without losing it, if you minimize the window. **Generate a random password** saves a new password without showing it. When editing, it replaces the previous content, which cannot be recovered.
-- `Ctrl+C` or **Copy** copies the selected secret, even if it is hidden. The clipboard is cleared within 10 seconds, also if you close the window. It needs `xclip`, and has the same [risks and limits](#clipboard) as in the terminal.
+- `Ctrl+C` or **Copy** copies the selected secret, even if it is hidden. The clipboard is cleared within 10 seconds, also if you close the window. It has the same [risks and limits](#clipboard) as in the terminal.
 - If the data cannot be saved, for example because the disk is full, the dialog stays open with what you have written, so that you can try again.
 - If a secret has been changed in another session while you were editing it, there is a warning and nothing is overwritten.
 - **Google Drive** links the account, makes a backup or restores it, as explained [below](#google-drive). While the browser is open, you can cancel. On a computer without data, the login page has a button to restore the backup.
@@ -162,7 +168,7 @@ If a file of a user is missing, the backup is not made, because it could not be 
 
 If the local data is different, PyCryptoVault asks before replacing the data of **all** the local users. After restoring you must log in again, with the password you had when the backup was made.
 
-On a new computer, use the `load-backup-from-google-drive` command: if there is no local data, it does not ask for a PyCryptoVault user.
+On a new computer, use the `load-backup-from-google-drive` command: if there is no local data, it does not ask for a PyCryptoVault user. In the window, use **Restore a backup from Google Drive**, in the login page.
 
 ## Demo
 
