@@ -32,6 +32,11 @@ class InactivityMonitor(QObject):
         self._timer.start()
         app.installEventFilter(self)
 
+    @property
+    def active(self):
+        """Whether there is a session."""
+        return self._last is not None
+
     def start(self):
         self._last = _now()
         self._warned = False

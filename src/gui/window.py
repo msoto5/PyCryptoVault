@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QMessageBox,
 import session
 from gui.inactivity import InactivityMonitor
 from gui.login import LoginPage, RegisterPage
+from gui.system_lock import SystemLock
 from gui.tasks import TaskRunner
 from gui.vault_page import VaultPage
 from vault_app import AuthException, UserDeletedError
@@ -20,11 +21,12 @@ class MainWindow(QMainWindow):
 
     closed = Signal(int)    # Exit code of the program
 
-    def __init__(self, vault, timeout=session.SESSION_TIMEOUT):
+    def __init__(self, vault, timeout=session.SESSION_TIMEOUT, system=None):
         super().__init__()
         self.vault = vault
         self.failed_attempts = 0
         self.close_when_idle = False
+        self.lock_when_idle = ""
         self.focused = None
         self.exit_code = 0
 
@@ -47,7 +49,7 @@ class MainWindow(QMainWindow):
 
         self.runner = TaskRunner(self)
         self.runner.busy_changed.connect(self._set_busy)
-        self.runner.idle.connect(self._close_if_requested)
+        self.runner.idle.connect(self._finish_pending)
         self.monitor = InactivityMonitor(
             QApplication.instance(), timeout, lambda: self.runner.busy, self)
         self.monitor.warning.connect(self._warn_inactivity)
@@ -55,6 +57,12 @@ class MainWindow(QMainWindow):
         self.monitor.expired.connect(
             lambda: self.end_session("The session has been closed due to inactivity."))
         self.inactivity_warning = None
+
+        self.system = system or SystemLock(parent=self)
+        self.system.locked.connect(lambda: self.lock(
+            "The session has been closed because the screen was locked."))
+        self.system.sleeping.connect(lambda: self.lock(
+            "The session has been closed because the computer was suspended."))
 
         self.login_page.other_requested.connect(self.show_register)
         self.login_page.submitted.connect(self.login)
@@ -111,6 +119,7 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentWidget(self.vault_page)
         self.vault_page.container_list.setFocus()
         self.monitor.start()
+        self.system.delay_sleep()
         self.load_containers()
 
     def end_session(self, message=""):
@@ -126,7 +135,17 @@ class MainWindow(QMainWindow):
         self.vault_page.clear()
         self.show_login(message)
         self.runner.forget_answers()
-        self.runner.run(self._logout, lambda _: None, self.fail)
+        self.runner.run(self._logout, lambda _: self.system.allow_sleep(), self.fail)
+
+    def lock(self, message):
+        """Closes the session, if any, when nobody is at the computer."""
+        if self.runner.busy:    # A save is never interrupted
+            self.lock_when_idle = message
+        elif self.monitor.active:
+            self.end_session(message)
+        else:
+            self.login_page.clear_passwords()
+            self.register_page.clear_passwords()
 
     def _logout(self):
         self.vault.logout()
@@ -213,7 +232,13 @@ class MainWindow(QMainWindow):
             if self.focused:    # A disabled widget loses the focus
                 self.focused.setFocus()
 
-    def _close_if_requested(self):
+    def _finish_pending(self):
+        """Does what had to wait for the operation that has just ended."""
+        if self.lock_when_idle:
+            message, self.lock_when_idle = self.lock_when_idle, ""
+            self.lock(message)
+            if self.runner.busy:
+                return
         if self.close_when_idle:
             self.close_when_idle = False
             if not QApplication.activeModalWidget():    # It may be an error
@@ -258,5 +283,6 @@ class MainWindow(QMainWindow):
         self.vault_page.clear()
         self.runner.stop()
         self._logout()
+        self.system.allow_sleep()
         event.accept()
         self.closed.emit(self.exit_code)

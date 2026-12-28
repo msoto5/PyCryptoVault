@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QEventLoop, Qt, QTimer
+from PySide6.QtCore import QEventLoop, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QExposeEvent, QGuiApplication, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -40,10 +40,25 @@ def wait(condition, seconds=15):
         loop.exec()
 
 
+class FakeSystem(QObject):
+    """The tests do not depend on the screen of whoever runs them."""
+
+    locked = Signal()
+    sleeping = Signal()
+    delayed = False
+
+    def delay_sleep(self):
+        self.delayed = True
+
+    def allow_sleep(self):
+        self.delayed = False
+
+
 @pytest.fixture
 def window(app, vaults_dir, tmp_path, monkeypatch):
     monkeypatch.setattr(backup, "CREDENTIALS_PATH", str(tmp_path / "credentials.json"))
-    window = MainWindow(PyCryptoVault())
+    system = FakeSystem()
+    window = MainWindow(PyCryptoVault(), system=system)
     window.show()
     yield window
     for widget in QApplication.topLevelWidgets():
@@ -367,6 +382,39 @@ def test_time_does_not_run_while_working(app, clock):
     clock[0] += 301
     assert not monitor._check() and expired
     app.removeEventFilter(monitor)
+
+
+### Locked or suspended computer
+@pytest.mark.parametrize("reason", ["locked", "suspended"])
+def test_session_ends_when_the_computer_is_left(window, other, reason):
+    page = open_web(window)
+    page.toggle()
+    window.show_message("Some", "dialog")
+    assert window.system.delayed
+    (window.system.locked if reason == "locked" else window.system.sleeping).emit()
+    assert "valor" not in visible_text(page) and not page.secrets
+    assert not message(window)
+    wait(lambda: in_page(window, window.login_page))
+    assert reason in window.login_page.message.text()
+    assert window.vault.user is None
+    assert not window.system.delayed    # It can sleep once the keys are forgotten
+
+
+def test_locking_while_logging_in_does_not_leave_a_session(window, other):
+    fill(window.login_page, USER, PASSWORD)
+    window.system.locked.emit()
+    assert window.runner.busy
+    wait(lambda: in_page(window, window.login_page) and window.login_page.message.text())
+    assert "locked" in window.login_page.message.text()
+    assert window.vault.user is None and not window.monitor.active
+
+
+def test_locking_without_a_session_forgets_the_typed_password(window):
+    window.login_page.username.setText(USER)
+    window.login_page.password.setText(PASSWORD)
+    window.system.locked.emit()
+    assert not window.login_page.password.text()
+    assert not window.login_page.message.text()
 
 
 ### Single instance

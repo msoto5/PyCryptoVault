@@ -140,6 +140,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - It uses PySide6 (Qt), which is only needed for the window: its requirements are in a separate file.
 - The operations run one by one in another thread, so the window does not freeze. While something is being saved the window is disabled, and closing it waits until it ends.
 - The inactivity time does not run during an operation, and includes the time the computer is suspended. The first key after the time is over closes the session instead of being used.
+- Locking the screen or suspending the computer closes the session at once. `systemd-logind` tells it, and waits for the keys to be forgotten before suspending, so they are not saved to the disk when hibernating. A save in progress ends first.
 - Only one secret can be visible. It is hidden when choosing another one, and when the window is minimized. On Wayland a program is not told that it has been minimized, so it is also hidden when the window stops being drawn.
 - The visible content cannot be selected, because on Linux that copies it to a second clipboard (the primary selection) which is never cleared.
 - Texts are never interpreted as HTML, and control characters are shown escaped.

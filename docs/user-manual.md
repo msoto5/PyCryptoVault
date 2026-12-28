@@ -121,6 +121,7 @@ The containers are on the left, and the secrets of the selected one on the right
 
 - **Refresh** (`F5`) loads the changes made in other sessions, for example in the terminal.
 - After 4 and a half minutes without activity there is a warning, and 30 seconds later the session closes. Press any key or move the mouse to continue.
+- The session also closes when you lock the screen or suspend the computer. It needs `systemd` and a desktop that tells it that the screen is locked, such as GNOME or KDE Plasma.
 - Only one window can be open. If you open it again, the first one is shown. On GNOME, a notification may appear instead of the window.
 - Other programs can take screenshots of the window. PyCryptoVault cannot prevent it.
 
