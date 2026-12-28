@@ -34,9 +34,10 @@ CLIENTS = {
 
 @pytest.mark.parametrize("hard", [resource.RLIM_INFINITY, 0])
 @pytest.mark.parametrize("client", CLIENTS)
-def test_memory_is_never_saved_if_the_program_crashes(client, hard):
+def test_memory_is_never_saved_if_the_program_crashes(client, hard, tmp_path):
     """With 1, Linux does not even give it to the crash reporter. With 0, it does."""
-    code = ("import resource, sys\n"
+    code = ("import resource, sys, paths\n"
+            f"paths.PROJECT_ROOT = {str(tmp_path)!r}\n"
             "def show(*args):\n"
             "    print(resource.getrlimit(resource.RLIMIT_CORE)); sys.exit()\n"
             + CLIENTS[client])

@@ -12,6 +12,8 @@ except ImportError as e:
 import session
 from gui.single_instance import SingleInstance
 from gui.window import MainWindow
+from locking import VaultBusyError
+from migration import MigrationError, migrate
 from vault_app import PyCryptoVault, VaultFileManager
 
 def error_handler(window):
@@ -42,7 +44,15 @@ def main():
         print("Error: PyCryptoVault is already open, but it does not answer.")
         return 1
 
+    try:
+        migrated = migrate()
+    except (MigrationError, VaultBusyError) as e:
+        QMessageBox.critical(None, "PyCryptoVault", str(e))
+        instance.release()
+        return 1
+
     window = MainWindow(PyCryptoVault())
+    window.login_page.open(migrated.text, error=migrated.is_warning)
     # Queued, because a signal can close it before the application starts
     window.closed.connect(app.exit, Qt.ConnectionType.QueuedConnection)
     instance.show_requested.connect(window.bring_to_front)

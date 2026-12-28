@@ -32,7 +32,7 @@ If `-u` is not given, commands ask for the username. All of them ask for the pas
 - The username can contain letters, numbers, `_` and `-`, and cannot start with a number.
 - The password needs at least 10 characters, with a lowercase letter, an uppercase letter, a digit and a special character. It cannot contain the username.
 - **The password cannot be recovered.** If you forget it, the secrets are lost.
-- If a file needed to log in is missing, PyCryptoVault says which one, and the user cannot be registered again, because that would destroy the rest of their data. To recover it from the [backup](#backup-and-restore), move the folder `.pycryptovault/vaults` to another place and restore the backup as on a new computer. It replaces the data of all the users.
+- If a file needed to log in is missing, PyCryptoVault says which one, and the user cannot be registered again, because that would destroy the rest of their data. To recover it from the [backup](#backup-and-restore), move the folder `vaults` of [your data](#where-your-data-is) to another place and restore the backup as on a new computer. It replaces the data of all the users.
 - In the menu, the session closes after 5 minutes without activity, or when the screen is locked or the computer is suspended. The screen lock is only noticed with `systemd` and a desktop that tells it, such as GNOME or KDE Plasma. The program closes after 3 failed logins.
 - During a session, `Ctrl+Z` does nothing: a stopped program could not close the session on time. PyCryptoVault cannot prevent another program from stopping it with the signal `SIGSTOP`. In that case the session closes as soon as it continues.
 - To leave, use **Logout** to return to the start menu, or **Logout and exit**. `Ctrl+C` also exits safely.
@@ -150,15 +150,15 @@ PyCryptoVault works without Google Drive. To use the backup you need your own Go
 1. Create a project in the [Google Cloud Console](https://console.cloud.google.com/) and enable the **Google Drive API**.
 2. Configure the OAuth consent screen as **External** and add your Google account as a **test user**.
 3. Create an OAuth client of type **Desktop app** and download its JSON file.
-4. Save it as `src/client_secrets.json`. See `src/client_secrets.example.json` for the expected format.
+4. Save it as `client_secrets.json` in the folder of [your data](#where-your-data-is), by default `~/.local/share/pycryptovault`. See `src/client_secrets.example.json` for the expected format.
 
-Never commit `client_secrets.json` or `credentials.json`. Both are listed in `.gitignore`.
+Never share `client_secrets.json` or `credentials.json`.
 
 ### Linking the account
 
 The first time, PyCryptoVault opens the browser to ask for access. It only asks for the `drive.file` permission, so it can only see the files it has created, never the rest of your Drive. While the OAuth app is in testing mode, Google asks you to log in again every 7 days.
 
-The access is saved in `src/credentials.json`. The menu and the window delete it when you log out, also if you close the terminal or the system asks the program to end. The window deletes it too if you try to restore a backup without logging in, and when the screen is locked. After using commands it stays there, so delete the file if you do not want to keep it.
+The access is saved in `credentials.json`, in the same folder. The menu and the window delete it when you log out, also if you close the terminal or the system asks the program to end. The window deletes it too if you try to restore a backup without logging in, and when the screen is locked. After using commands it stays there, so delete the file if you do not want to keep it.
 
 ### Backup and restore
 
@@ -170,25 +170,43 @@ If the local data is different, PyCryptoVault asks before replacing the data of 
 
 On a new computer, use the `load-backup-from-google-drive` command: if there is no local data, it does not ask for a PyCryptoVault user. In the window, use **Restore a backup from Google Drive**, in the login page.
 
+## Where your data is
+
+Everything is in `~/.local/share/pycryptovault`, or in `$XDG_DATA_HOME/pycryptovault` if that variable is set:
+
+| File | Contents |
+| --- | --- |
+| `vaults` | The encrypted data of all the users |
+| `client_secrets.json` | Your Google client, if you use the backup |
+| `credentials.json` | The access to your Google Drive, while it is linked |
+
+It is outside the folder of the program, so you can update or delete the program without losing it.
+
 ## Updating
 
-Your data is in the folder `.pycryptovault`, inside the project folder. Close PyCryptoVault before updating.
-
-If you cloned the repository, run this from the project folder, with the virtual environment activated:
+Close PyCryptoVault before updating. If you cloned the repository, run this from the project folder, with the virtual environment activated:
 
 ```bash
 git pull
 python -m pip install -r requirements-gui.txt     # Or requirements.txt, without the window
 ```
 
-If you downloaded a release, install the new one in another folder, as explained in the [README](../README.md#installation). **Before opening it**, copy your data, and the Google client if you use it:
+If you downloaded a release, install the new one in another folder, as explained in the [README](../README.md#installation).
+
+### From version 1.0
+
+Version 1.0 kept the data inside its own folder. The first time you open a later version, it moves the data and tells you the new place. If you have installed the new version **in another folder**, it cannot find the old data, so copy it before opening the new one:
 
 ```bash
 cp -a old-folder/.pycryptovault new-folder/
-cp -a old-folder/src/client_secrets.json new-folder/src/
+cp -a old-folder/src/client_secrets.json new-folder/src/     # Only if you use Google Drive
 ```
 
-Check that you can open your secrets in the new version before deleting the old folder.
+Check that you can open your secrets before deleting the old folder.
+
+- If there is data in both places, nothing is moved or deleted. The new one is used, and there is a warning with the place of the other.
+- If the data cannot be moved, PyCryptoVault closes with an error and the old data stays where it was.
+- Version 1.0 cannot find the data after moving it. To use that version again, move `vaults` back to `old-folder/.pycryptovault/`.
 
 ## Demo
 

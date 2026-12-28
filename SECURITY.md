@@ -14,7 +14,7 @@ Only the latest [release](https://github.com/msoto5/PyCryptoVault/releases) and 
 - The steps to reproduce it, with a test user.
 - The version or commit, your Linux distribution and, if it is about the window, your desktop.
 
-Never send real passwords, your data folder, `credentials.json` or `client_secrets.json`.
+Never send real passwords, your [data](docs/user-manual.md#where-your-data-is), `credentials.json` or `client_secrets.json`.
 
 The project is maintained in spare time, so there is no fixed response time. When it is fixed, the vulnerability will be published with credit to you, unless you prefer otherwise.
 

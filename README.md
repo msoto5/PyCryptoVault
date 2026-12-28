@@ -66,7 +66,7 @@ python -m pip install -r requirements.txt
 
 ## Usage
 
-Both clients use the same users and data, and can be open at the same time. Run them from the `src` folder, with the virtual environment activated.
+Both clients use the same users and data, which is in `~/.local/share/pycryptovault`, and can be open at the same time. Run them from the `src` folder, with the virtual environment activated.
 
 ### Window
 

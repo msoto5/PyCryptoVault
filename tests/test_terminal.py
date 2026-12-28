@@ -77,13 +77,15 @@ class Terminal:
 
 
 @pytest.fixture
-def project(tmp_path):
+def project(tmp_path, monkeypatch):
     """A copy of the program with its own data: the real one is never used."""
     root = tmp_path / "project"
     shutil.copytree(SRC, root / "src", ignore=shutil.ignore_patterns(
         "__pycache__", "client_secrets.json", "credentials.json"))
-    shutil.copytree(FIXTURES / USER, root / ".pycryptovault" / "vaults" / USER)
-    (root / "src" / "credentials.json").write_text("access")
+    data = root / "data" / "pycryptovault"
+    shutil.copytree(FIXTURES / USER, data / "vaults" / USER)
+    (data / "credentials.json").write_text("access")
+    monkeypatch.setenv("XDG_DATA_HOME", str(root / "data"))
     return root
 
 
@@ -203,7 +205,7 @@ def test_signal_while_waiting_ends_at_once(project, terminal, number, place):
         client.wait_for("show/hide")
     os.kill(client.pid, number)
     assert client.wait_for_end(seconds=5) == 128 + number
-    assert not (project / "src" / "credentials.json").exists()
+    assert not (project / "data" / "pycryptovault" / "credentials.json").exists()
 
 
 @pytest.mark.parametrize("number", SIGNALS)
@@ -221,8 +223,8 @@ def test_signal_while_saving_waits_until_it_ends(project, terminal, number):
     client.wait_for("saved")
     client.wait_for("saved")    # The container and the index
     assert client.wait_for_end() == 128 + number
-    assert not (project / "src" / "credentials.json").exists()
-    folder = project / ".pycryptovault" / "vaults"
+    assert not (project / "data" / "pycryptovault" / "credentials.json").exists()
+    folder = project / "data" / "pycryptovault" / "vaults"
     assert not list(folder.rglob(".tmp-*"))
     assert len([p for p in (folder / USER).iterdir() if len(p.name) == 36]) == 2
 
@@ -232,13 +234,13 @@ def test_closing_the_terminal_ends_the_session(project, terminal):
     log_in(client)
     client.hang_up()
     client.wait_for_end()
-    assert not (project / "src" / "credentials.json").exists()
+    assert not (project / "data" / "pycryptovault" / "credentials.json").exists()
 
 
 def test_signal_while_waiting_for_the_browser(project, terminal):
     """The login can take minutes, and nothing is being saved."""
-    (project / "src" / "credentials.json").unlink()
-    (project / "src" / "client_secrets.json").write_text(
+    (project / "data" / "pycryptovault" / "credentials.json").unlink()
+    (project / "data" / "pycryptovault" / "client_secrets.json").write_text(
         '{"installed": {"client_id": "test", "client_secret": "test", '
         '"auth_uri": "https://localhost", "token_uri": "https://localhost"}}')
     browser = ("import webbrowser; webbrowser.get = lambda *a: type('B', (), {"
@@ -276,4 +278,4 @@ def test_signal_closes_the_window(project, terminal, number, monkeypatch):
         client.wait_for("window shown")
         os.kill(client.pid, number)
         assert client.wait_for_end() == 0
-    assert not (project / "src" / "credentials.json").exists()
+    assert not (project / "data" / "pycryptovault" / "credentials.json").exists()
