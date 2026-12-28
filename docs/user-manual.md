@@ -34,6 +34,7 @@ If `-u` is not given, commands ask for the username. All of them ask for the pas
 - **The password cannot be recovered.** If you forget it, the secrets are lost.
 - If a file needed to log in is missing, PyCryptoVault says which one, and the user cannot be registered again, because that would destroy the rest of their data. To recover it from the [backup](#backup-and-restore), move the folder `.pycryptovault/vaults` to another place and restore the backup as on a new computer. It replaces the data of all the users.
 - In the menu, the session closes after 5 minutes without activity, or when the screen is locked or the computer is suspended. The screen lock is only noticed with `systemd` and a desktop that tells it, such as GNOME or KDE Plasma. The program closes after 3 failed logins.
+- During a session, `Ctrl+Z` does nothing: a stopped program could not close the session on time. PyCryptoVault cannot prevent another program from stopping it with the signal `SIGSTOP`. In that case the session closes as soon as it continues.
 - To leave, use **Logout** to return to the start menu, or **Logout and exit**. `Ctrl+C` also exits safely.
 
 ### Several sessions at the same time

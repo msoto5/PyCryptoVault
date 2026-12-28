@@ -4,7 +4,7 @@ import math
 import signal
 import sys
 import unicodedata
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from getpass import getpass
 import logging
 import session
@@ -43,6 +43,20 @@ def check_session(start, check_screen=True):
         raise SessionTimeout()
     if check_screen and watch.was_locked():
         raise SessionTimeout("because the screen was locked")
+
+@contextmanager
+def no_suspension():
+    """Ignores Ctrl+Z during a session.
+
+    A stopped program cannot close the session on time, and curses shows the
+    last screen again when it continues.
+    """
+    # curses keeps this instead of using its own
+    previous = signal.signal(signal.SIGTSTP, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTSTP, previous)
 
 def next_check(start):
     """Seconds until the session has to be checked again."""
@@ -701,6 +715,11 @@ def run_pycryptovault(args, clipboard=None):
         return
 
     password = getpass("Password: ")
+    with no_suspension():
+        run_session(args, vault, username, password, clipboard)
+
+def run_session(args, vault: PyCryptoVault, username, password, clipboard=None):
+    """Logs in and runs a command."""
     try:
         vault.login(username, password)
     except AuthException as e:
@@ -775,6 +794,7 @@ def menu_start(vault: PyCryptoVault, clipboard=None):
         failed_attempts = 0
         menu_user(vault, clipboard)
 
+@no_suspension()
 def menu_user(vault: PyCryptoVault, clipboard=None):
     watch.start()
     try:

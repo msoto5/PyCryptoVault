@@ -136,6 +136,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - Random passwords use the `secrets` module and go straight into the secret, without being shown. A password without all the selected types of characters is discarded whole, instead of forcing a character in some position, so that all the valid ones are equally likely.
 - The menu closes after 3 failed logins, and sessions after 5 minutes without activity. The timer only runs while waiting for the user, so it never interrupts a save.
 - While waiting for the user, it checks every 2 seconds if the computer has been suspended, by comparing two clocks, or locked, by asking `systemd-logind` with `busctl`. The first answer after waking up is not used. It does not delay the suspension, so the keys may be saved to the disk when hibernating: encrypt the disk to avoid it.
+- `Ctrl+Z` is ignored during a session, because a stopped process does not run its timer, and `curses` draws the last screen again when it continues. `SIGSTOP` cannot be ignored.
 - The limit of 3 attempts does not stop someone who has copied the files. PBKDF2 and a good password do.
 - Secrets are edited and deleted by comparing their content, not their position. If another session has changed the container, the wrong secret is not modified.
 
