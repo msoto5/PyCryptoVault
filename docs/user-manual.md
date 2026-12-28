@@ -120,7 +120,7 @@ python pycryptovault_gui.py
 The containers are on the left, and the secrets of the selected one on the right. Use **Show**, Enter, Space or a double click to show or hide the selected secret. It is also hidden when you choose another one or minimize the window. On Wayland this can take a few seconds.
 
 - **New container**, **New secret**, **Edit** and **Delete** change the vault. Deleting always asks first.
-- When writing a secret, its content is hidden unless you choose **Show content**. **Generate a random password** saves a new password without showing it. When editing, it replaces the previous content, which cannot be recovered.
+- When writing a secret, its content is hidden unless you choose **Show content**. It is hidden again, without losing it, if you minimize the window. **Generate a random password** saves a new password without showing it. When editing, it replaces the previous content, which cannot be recovered.
 - `Ctrl+C` or **Copy** copies the selected secret, even if it is hidden. The clipboard is cleared within 10 seconds, also if you close the window. It needs `xclip`, and has the same [risks and limits](#clipboard) as in the terminal.
 - If the data cannot be saved, for example because the disk is full, the dialog stays open with what you have written, so that you can try again.
 - If a secret has been changed in another session while you were editing it, there is a warning and nothing is overwritten.

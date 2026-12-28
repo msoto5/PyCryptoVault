@@ -161,3 +161,33 @@ def test_error_while_closing_is_shown_at_the_end(
         w.close() for w in app.topLevelWidgets() if isinstance(w, MainWindow)])
     assert pycryptovault_gui.main() == 1
     assert len(shown) == 1 and "credentials.json" in shown[0]
+
+
+### Minimizing
+def test_minimizing_hides_the_secret_that_is_being_written(window, other):
+    page = open_web(window)
+    page.edit_secret_button.click()
+    form = dialog(window)
+    form.content.show_box.setChecked(True)
+    QTest.keyClicks(form.content.visible, "z")
+    window.showMinimized()
+    wait(lambda: not form.content.visible.toPlainText())
+    assert not form.content.show_box.isChecked()
+    assert form.content.text() == "valor1z"
+
+
+def test_lock_while_saving_hides_the_secret(window, other, monkeypatch):
+    page = open_web(window)
+    page.edit_secret_button.click()
+    form = dialog(window)
+    form.content.show_box.setChecked(True)
+    end = threading.Event()
+    edit = window.vault.edit_secret
+    monkeypatch.setattr(window.vault, "edit_secret",
+                        lambda *args: (end.wait(10), edit(*args)))
+    save(window)
+    window.system.locked.emit()
+    assert window.runner.busy and not form.content.visible.toPlainText()
+    end.set()
+    wait(lambda: in_page(window, window.login_page))
+    assert stored()[0] == ("clave1", "valor1")

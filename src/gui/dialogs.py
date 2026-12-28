@@ -141,6 +141,9 @@ class SecretDialog(SaveDialog):
         self.options.setVisible(self.generate.isChecked())
         self.adjustSize()
 
+    def hide_content(self):
+        self.content.show_box.setChecked(False)
+
     def _forget(self):
         self.name.clear()
         self.content.clear()

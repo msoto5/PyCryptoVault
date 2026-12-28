@@ -203,7 +203,7 @@ class MainWindow(QMainWindow):
         """Closes the session, if any, when nobody is at the computer."""
         if self.runner.busy:    # A save is never interrupted
             self.lock_when_idle = message
-            self.vault_page.hide_content()
+            self._hide_secrets()
             self.vault.cancel_google_login()
         elif self.monitor.active:
             self.end_session(message)
@@ -659,13 +659,19 @@ class MainWindow(QMainWindow):
         # that its window cannot be seen
         if (event.type() == QEvent.Type.Expose and watched is self.windowHandle()
                 and not watched.isExposed()):
-            self.vault_page.hide_content()
+            self._hide_secrets()
         return super().eventFilter(watched, event)
 
     def changeEvent(self, event):
         if event.type() == QEvent.Type.WindowStateChange and self.isMinimized():
-            self.vault_page.hide_content()
+            self._hide_secrets()
         super().changeEvent(event)
+
+    def _hide_secrets(self):
+        """What is being written is kept."""
+        self.vault_page.hide_content()
+        for dialog in self.findChildren(SecretDialog):
+            dialog.hide_content()
 
     def closeEvent(self, event):
         if self.runner.busy:    # A save is never interrupted
