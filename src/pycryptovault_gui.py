@@ -51,7 +51,7 @@ def main():
     handled = [n for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
                if signal.getsignal(n) != signal.SIG_IGN]
     for number in handled:
-        signal.signal(number, lambda *_: window.close())
+        signal.signal(number, lambda *_: window.terminate())
     window.show()
     code = app.exec()
     sys.excepthook = sys.__excepthook__

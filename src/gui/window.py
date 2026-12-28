@@ -1,5 +1,6 @@
 import math
 import os
+import sys
 import traceback
 
 from PySide6.QtCore import QDateTime, QEvent, QLocale, Qt, QTimer, Signal
@@ -36,6 +37,7 @@ class MainWindow(QMainWindow):
         self.vault = vault
         self.failed_attempts = 0
         self.close_when_idle = False
+        self.terminating = False    # The system has asked the program to end
         self.lock_when_idle = ""
         self.focused = None
         self.question = None        # The open one, if any
@@ -266,6 +268,7 @@ class MainWindow(QMainWindow):
 
         def failed(error):
             dialog.show_error(error)    # What has been written is kept
+            self._report_if_terminating(error)
             if isinstance(error, (ContainerNotFoundError, SecretNotFoundError)):
                 self.load_containers()
             if (isinstance(error, UserDeletedError) or self.lock_when_idle
@@ -555,7 +558,14 @@ class MainWindow(QMainWindow):
             box.finished.connect(lambda _: then())
         box.open()
 
+    def _report_if_terminating(self, error):
+        """The window is about to close, so nobody would see the error."""
+        if self.terminating:
+            self.exit_code = 1
+            print(f"The last operation failed: {error}", file=sys.stderr)
+
     def show_error(self, error):
+        self._report_if_terminating(error)
         if isinstance(error, UserDeletedError):
             self.end_session(f"{error} The session has been closed.")
         elif (isinstance(error, (*session.USER_ERRORS, BackupError))
@@ -649,8 +659,15 @@ class MainWindow(QMainWindow):
                 return
         if self.close_when_idle:
             self.close_when_idle = False
-            if not QApplication.activeModalWidget():    # It may be an error
+            box = QApplication.activeModalWidget()
+            if self.terminating or not box:
                 self.close()
+            elif isinstance(box, QMessageBox) and not self.failing:
+                # The user sees the result before. After an unexpected error,
+                # the window already closes. It is queued because the end of
+                # the session also closes the message, and has to finish
+                box.finished.connect(self.close, Qt.ConnectionType.QueuedConnection)
+            # Otherwise it is a dialog that could not be saved, which is kept
 
     def bring_to_front(self, token=""):
         """
@@ -687,6 +704,12 @@ class MainWindow(QMainWindow):
         self.vault_page.hide_content()
         for dialog in self.findChildren(SecretDialog):
             dialog.hide_content()
+
+    def terminate(self):
+        """Closes the window when the system asks for it, after the current
+        operation. Unlike close(), it does not wait for the user."""
+        self.terminating = True
+        self.close()
 
     def closeEvent(self, event):
         if self.runner.busy:    # A save is never interrupted

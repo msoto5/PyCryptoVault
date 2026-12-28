@@ -179,6 +179,44 @@ def test_error_while_closing_is_shown_at_the_end(
     assert len(shown) == 1 and "credentials.json" in shown[0]
 
 
+def close_while_saving(window, monkeypatch, close):
+    """Asks to close during a save that fails. Returns the open dialog."""
+    page = open_web(window)
+    page.edit_secret_button.click()
+    form = dialog(window)
+    form.content.set_text("mine")
+    started, end = threading.Event(), threading.Event()
+
+    def fail(*args):
+        started.set()
+        end.wait(10)
+        raise SaveError("No space left")
+
+    monkeypatch.setattr(window.vault, "edit_secret", fail)
+    save(window)
+    wait(started.is_set)
+    close()
+    assert window.isVisible()       # A save is never interrupted
+    end.set()
+    wait(lambda: not window.runner.busy)
+    return form
+
+
+def test_failed_save_keeps_the_window_if_the_user_closes_it(
+        window, other, monkeypatch):
+    form = close_while_saving(window, monkeypatch, window.close)
+    assert window.isVisible() and form.isVisible()
+    assert form.content.text() == "mine" and window.vault.user
+
+
+def test_failed_save_does_not_stop_the_system_from_ending_the_program(
+        window, other, monkeypatch, capsys):
+    close_while_saving(window, monkeypatch, window.terminate)
+    wait(lambda: not window.isVisible())
+    assert window.vault.user is None and window.exit_code == 1
+    assert "No space left" in capsys.readouterr().err
+
+
 ### Minimizing
 def test_minimizing_hides_the_secret_that_is_being_written(window, other):
     page = open_web(window)

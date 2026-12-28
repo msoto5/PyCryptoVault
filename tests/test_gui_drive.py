@@ -1,5 +1,6 @@
 import os
 import shutil
+import sys
 import threading
 
 import httplib2
@@ -7,7 +8,9 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 
+import pycryptovault_gui
 import vault_app
+from backup import BackupError
 from gui.dialogs import GoogleLoginDialog
 from session import USER_ERRORS
 from test_backup import (drive, google, google_files, no_network,  # noqa: F401
@@ -335,6 +338,60 @@ def test_failed_deletion_is_reported(other, vaults_dir, monkeypatch):
 
 
 ### The access to Google Drive never outlives the session
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("by_system", [False, True])
+def test_closing_during_a_backup_ends_the_session(
+        window, other, drive, google_files, monkeypatch, capsys,  # noqa: F811
+        by_system, fails):
+    credentials = google_files / "credentials.json"
+    page = open_web(window)
+    window.vault.link_google_drive()
+    credentials.write_text("access")
+    upload = window.vault.upload_backup
+    started, end = threading.Event(), threading.Event()
+
+    def slow(previous):
+        started.set()
+        end.wait(10)
+        if fails:
+            raise BackupError("no connection")
+        upload(previous)
+
+    monkeypatch.setattr(window.vault, "upload_backup", slow)
+    choose(page.drive_button, "Back up")
+    wait(started.is_set)
+    (window.terminate if by_system else window.close)()
+    end.set()
+    if not by_system:       # The user sees the result before
+        close_message(window, "no connection" if fails else "completed")
+    wait(lambda: not window.isVisible())
+    assert window.vault.user is None and not credentials.exists()
+    assert bool(drive.files) != fails
+    if by_system:
+        assert window.exit_code == int(fails)
+        assert ("no connection" in capsys.readouterr().err) == fails
+
+
+def test_lock_with_the_last_result_open_closes_the_window(
+        window, other, drive, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setattr(sys, "excepthook", pycryptovault_gui.error_handler(window))
+    page = open_web(window)
+    window.vault.link_google_drive()
+    upload = window.vault.upload_backup
+    started, end = threading.Event(), threading.Event()
+    monkeypatch.setattr(window.vault, "upload_backup", lambda previous: (
+        started.set(), end.wait(10), upload(previous)))
+    choose(page.drive_button, "Back up")
+    wait(started.is_set)
+    window.close()
+    end.set()
+    wait(lambda: message(window) and not window.runner.busy)
+    window.system.locked.emit()
+    wait(lambda: not window.isVisible())
+    assert window.vault.user is None and window.exit_code == 0
+    assert "Error" not in capsys.readouterr().err
+
+
 @pytest.fixture
 def new_computer(window, google_files, monkeypatch):  # noqa: F811
     """The login page of a computer without data, with a saved access."""
