@@ -250,9 +250,9 @@ def test_signal_closes_the_window(project, terminal, number, monkeypatch):
         client = terminal(
             sys.executable, "-c",
             "import sys, pycryptovault_gui as p, gui.window as w; "
-            "w.MainWindow.showEvent = lambda *a: print('open', flush=True); "
+            "w.MainWindow.showEvent = lambda *a: print('window shown', flush=True); "
             "sys.exit(p.main())", cwd=project / "src")
-        client.wait_for("open")
+        client.wait_for("window shown")
         os.kill(client.pid, number)
         assert client.wait_for_end() == 0
     assert not (project / "src" / "credentials.json").exists()
