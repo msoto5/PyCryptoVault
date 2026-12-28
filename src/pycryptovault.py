@@ -784,7 +784,7 @@ def register_user(vault: PyCryptoVault, username):
     is_password_valid = vault.is_password_valid(password, username)
     if not is_password_valid:
         print("Invalid password. Password requirements:")
-        for tip in AuthSystem.PASSWORD_TIP_CONTAINS:
+        for tip in AuthSystem.PASSWORD_RULES:
             print(f"- {tip}")
         return
 

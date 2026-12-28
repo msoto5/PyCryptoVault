@@ -11,8 +11,9 @@ from PySide6.QtWidgets import QApplication, QDialog
 
 import gui.window
 from passwords import CHARACTER_SETS
-from test_gui import (PASSWORD, USER, FakeClipboard, app, clock, in_page,  # noqa: F401
-                      login, message, open_web, other, visible_text, wait, window)
+from test_gui import (PASSWORD, USER, FakeClipboard, app, choose, clock,  # noqa: F401
+                      in_page, login, message, open_web, other, visible_text,
+                      wait, window)
 from vault_app import PyCryptoVault
 
 SRC = Path(gui.window.__file__).parent.parent
@@ -58,16 +59,16 @@ def test_create_container_and_open_it(window, other):
 def test_delete_container_asks_first(window, other):
     login(window)
     page = window.vault_page
-    assert not page.delete_container_button.isEnabled()
+    assert not page.container_button.isVisible()
     page.container_list.setCurrentRow(1)
     wait(lambda: page.secrets)
-    page.delete_container_button.click()
+    choose(page.container_button, "Delete container")
     assert "'web'" in message(window).text()
     QTest.keyClick(message(window), Qt.Key.Key_Return)      # Cancel by default
     wait(lambda: not message(window))
     assert len(other.list_containers()) == 2
 
-    page.delete_container_button.click()
+    choose(page.container_button, "Delete container")
     click(window, "Delete")
     wait(lambda: page.container_list.count() == 1)
     assert page.container is None and not page.secrets

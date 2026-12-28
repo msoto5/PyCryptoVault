@@ -103,6 +103,12 @@ def other(vaults_dir):
     return vault
 
 
+def choose(button, text):
+    """Uses an option of the menu of a button."""
+    next(a for a in button.menu().actions()
+         if a.text().replace("&", "").startswith(text)).trigger()
+
+
 def fill(form, username, password):
     form.username.setText(username)
     form.password.setText(password)
@@ -157,13 +163,13 @@ def test_register_and_log_out(window, tmp_path):
     form.accept_button.click()
     assert not window.centralWidget().isEnabled()   # While the keys are created
     wait(lambda: in_page(window, window.vault_page))
-    assert USER in window.vault_page.user_label.text()
+    assert USER in window.vault_page.user_button.text()
 
-    window.vault_page.logout_button.click()
+    choose(window.vault_page.user_button, "Log out")
     wait(lambda: in_page(window, window.login_page))
     assert window.vault.user is None
     assert not credentials.exists()
-    assert not window.vault_page.user_label.text()
+    assert not window.vault_page.user_button.text()
 
 
 def test_existing_user_cannot_be_registered(window, other):
@@ -502,7 +508,8 @@ def test_main_opens_and_closes_the_window(app, vaults_dir, runtime_dir, monkeypa
 ### Keyboard
 def shortcuts(widget):
     """Keys of the visible buttons and labels."""
-    found = [QKeySequence.mnemonic(w.text()).toString()
+    found = [(w.shortcut() if kind is QAbstractButton
+              else QKeySequence.mnemonic(w.text())).toString()
              for kind in (QAbstractButton, QLabel) for w in widget.findChildren(kind)
              if w.isVisible() and (kind is QAbstractButton or w.buddy())]
     return sorted(filter(None, found))

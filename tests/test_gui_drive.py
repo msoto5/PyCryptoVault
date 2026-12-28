@@ -15,15 +15,10 @@ from gui.dialogs import GoogleLoginDialog
 from session import USER_ERRORS
 from test_backup import (drive, google, google_files, no_network,  # noqa: F401
                          undeletable)
-from test_gui import (PASSWORD, USER, app, clock, fill, in_page, login,  # noqa: F401
-                      message, open_web, other, wait, window)
+from test_gui import (PASSWORD, USER, app, choose, clock, fill, in_page,  # noqa: F401
+                      login, message, open_web, other, wait, window)
 from test_gui_editing import click
 from vault_app import DeletionError, PyCryptoVault
-
-
-def choose(button, text):
-    """Uses an option of the menu of a button."""
-    next(a for a in button.menu().actions() if a.text().startswith(text)).trigger()
 
 
 def close_message(window, text):
@@ -189,7 +184,7 @@ def test_link_with_the_browser(window, other, google, google_files):  # noqa: F8
     assert len(google["opened"]) == 1
     credentials = google_files / "credentials.json"
     assert credentials.exists()
-    page.logout_button.click()
+    choose(page.user_button, "Log out")
     wait(lambda: in_page(window, window.login_page))
     assert not credentials.exists() and not window.vault.is_google_drive_linked()
 

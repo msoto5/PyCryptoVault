@@ -125,4 +125,4 @@ The tests do not need a Google account and never use the network or your real da
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The icons of the window are from [Lucide](https://lucide.dev), with its [own license](src/gui/icons/LICENSE).
