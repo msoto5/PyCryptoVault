@@ -1,8 +1,10 @@
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -88,6 +90,61 @@ def test_cleared_even_if_the_program_is_killed(display):
     assert result.returncode == -9
     assert clipboard._read() == b"secret"
     assert wait_until_cleared("secret") < 3
+
+
+@pytest.fixture
+def process(display):
+    """The process that owns the clipboard, and somebody that takes the text."""
+    process = subprocess.Popen(
+        [sys.executable, "-I", clipboard.__file__, "3"], stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    yield process
+    for pipe in (process.stdout, process.stderr):
+        pipe.close()
+    process.kill()
+    process.wait()
+
+
+def take_text():
+    start = time.monotonic()
+    while clipboard._read() != b"secret":
+        assert time.monotonic() - start < 5
+    return clipboard._own(b"secret", 10)
+
+
+@needs_x11
+def test_cleared_if_the_program_ends_before_the_answer(process):
+    process.stdout.close()
+    with process.stdin:
+        process.stdin.write(b"secret")
+    manager = take_text()
+    assert wait_until_cleared("secret") < 3
+    assert process.wait(5) == 0
+    manager.wait()
+
+
+@needs_x11
+def test_cleared_at_once_if_the_process_is_asked_to_end(process):
+    with process.stdin:
+        process.stdin.write(b"secret")
+    assert process.stdout.read(5) == clipboard.READY
+    manager = take_text()
+    process.terminate()
+    assert wait_until_cleared("secret") < 1
+    assert process.wait(5) == 0
+    manager.wait()
+
+
+@needs_x11
+def test_memory_of_the_process_is_never_saved(process):
+    process.stdin.write(b"secret")
+    process.stdin.flush()
+    start = time.monotonic()
+    while not re.search(r"core file size +[01] +[01] ",
+                        Path(f"/proc/{process.pid}/limits").read_text()):
+        assert time.monotonic() - start < 5
+        time.sleep(0.05)
+    process.stdin.close()
 
 
 @needs_x11

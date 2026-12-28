@@ -165,7 +165,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 ### Clipboard
 
 - In the terminal it is off by default (`--clipboard`), because other programs can read the clipboard.
-- A separate process owns the clipboard and clears it, so it is cleared even if PyCryptoVault is closed or killed. The time includes the time the computer is suspended.
+- A separate process owns the clipboard and clears it, so it is cleared even if PyCryptoVault is closed or killed, at any moment. If that process is asked to end, it clears the clipboard first. The time includes the time the computer is suspended.
 - Stopping `xclip` is not enough: GNOME keeps the last text when the program that offered it ends. The text is replaced with an empty one, but only if the clipboard still has the secret.
 - The secret goes through a pipe. Command arguments are visible to other users, and `wl-copy` writes its input to a file in `/tmp`, so `xclip` is also used on Wayland, through XWayland.
 - WSL is rejected, because clearing the clipboard of Windows has not been tested.
