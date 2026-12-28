@@ -1,5 +1,6 @@
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFontDatabase, QTextOption
+from PySide6.QtGui import (QFontDatabase, QKeySequence, QShortcut,
+                           QTextOption)
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QPlainTextEdit, QPushButton,
                                QSplitter, QStackedWidget, QVBoxLayout, QWidget)
@@ -40,6 +41,12 @@ class VaultPage(QWidget):
     container_selected = Signal(object)
     reload_requested = Signal()
     logout_requested = Signal()
+    new_container_requested = Signal()
+    delete_container_requested = Signal()
+    new_secret_requested = Signal()
+    edit_secret_requested = Signal()
+    delete_secret_requested = Signal()
+    copy_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -70,6 +77,14 @@ class VaultPage(QWidget):
         column.addWidget(self.filter)
         column.addWidget(self.container_list, 1)
         column.addWidget(self.no_containers)
+        self.new_container_button = self._button(
+            "&New container", self.new_container_requested)
+        self.delete_container_button = self._button(
+            "Delete", self.delete_container_requested)
+        row = QHBoxLayout()
+        row.addWidget(self.new_container_button, 1)
+        row.addWidget(self.delete_container_button)
+        column.addLayout(row)
 
         self.container_label = plain_label()
         font = self.container_label.font()
@@ -91,6 +106,9 @@ class VaultPage(QWidget):
         row = QHBoxLayout()
         row.addWidget(self.secret_label, 1)
         row.addWidget(self.show_button)
+        self.copy_button = self._button("&Copy", self.copy_requested)
+        self.copy_button.setToolTip("Ctrl+C")
+        row.addWidget(self.copy_button)
         panel.addLayout(row)
         panel.addWidget(self.content)
         opened = QWidget()
@@ -100,6 +118,22 @@ class VaultPage(QWidget):
         column.addWidget(self.no_secrets, 1, Qt.AlignmentFlag.AlignTop)
         column.addWidget(self.secret_list, 1)
         column.addWidget(self.secret_panel)
+        self.new_secret_button = self._button(
+            "New &secret", self.new_secret_requested)
+        self.edit_secret_button = self._button("&Edit", self.edit_secret_requested)
+        self.delete_secret_button = self._button(
+            "&Delete", self.delete_secret_requested)
+        row = QHBoxLayout()
+        row.addWidget(self.new_secret_button)
+        row.addStretch()
+        row.addWidget(self.edit_secret_button)
+        row.addWidget(self.delete_secret_button)
+        column.addLayout(row)
+
+        # Text fields use their own Ctrl+C when they have the focus
+        copy = QShortcut(QKeySequence(QKeySequence.StandardKey.Copy), self,
+                         context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        copy.activated.connect(self.copy_requested)
 
         nothing = plain_label("Select a container to see its secrets.")
         nothing.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -117,6 +151,12 @@ class VaultPage(QWidget):
         page.addWidget(splitter, 1)
         self.clear()
 
+    @staticmethod
+    def _button(text, signal):
+        button = QPushButton(text)
+        button.clicked.connect(lambda: signal.emit())
+        return button
+
     def clear(self):
         """Forgets everything about the user."""
         self.user_label.clear()
@@ -125,8 +165,12 @@ class VaultPage(QWidget):
         self.close_container()
 
     ### Containers
-    def show_containers(self, containers):
-        """Shows the list, keeping the selection if it is still there."""
+    def show_containers(self, containers, select=None):
+        """Shows the list, keeping the selection if it is still there.
+
+        Args:
+            select: ID of a container to open.
+        """
         selected = self.container.id if self.container else None
         self.container_list.blockSignals(True)
         self.container_list.clear()
@@ -140,7 +184,13 @@ class VaultPage(QWidget):
         self.container_list.blockSignals(False)
         if not self.container_list.currentItem():
             self.close_container()
+        if select:
+            self.filter.clear()
         self._apply_filter()
+        for i in range(self.container_list.count()):
+            item = self.container_list.item(i)
+            if item.data(Qt.ItemDataRole.UserRole).id == select:
+                self.container_list.setCurrentItem(item)
 
     def _apply_filter(self):
         text = self.filter.text().strip().casefold()
@@ -165,11 +215,17 @@ class VaultPage(QWidget):
         self._set_secrets([])
         self.container_label.clear()
         self.right.setCurrentIndex(0)
+        self.delete_container_button.setEnabled(False)
 
-    def show_container(self, container, secrets):
-        row = self.secret_list.currentRow() if (
+    def show_container(self, container, secrets, last=False):
+        """
+        Args:
+            last: Whether to select the last secret, which has just been added.
+        """
+        row = len(secrets) - 1 if last else self.secret_list.currentRow() if (
             self.container and self.container.id == container.id) else 0
         self.container = container
+        self.delete_container_button.setEnabled(True)
         self.container_label.setText(printable(container.name))
         self._set_secrets(secrets)
         self.secret_list.setCurrentRow(max(min(row, len(secrets) - 1), 0))
@@ -185,6 +241,8 @@ class VaultPage(QWidget):
         self.no_secrets.setVisible(not secrets)
         self.secret_list.setVisible(bool(secrets))
         self.secret_panel.setVisible(bool(secrets))
+        self.edit_secret_button.setEnabled(bool(secrets))
+        self.delete_secret_button.setEnabled(bool(secrets))
 
     def selected_secret(self):
         row = self.secret_list.currentRow()

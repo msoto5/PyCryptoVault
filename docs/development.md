@@ -145,13 +145,15 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - Locking the screen or suspending the computer closes the session at once. `systemd-logind` tells it, and waits for the keys to be forgotten before suspending, so they are not saved to the disk when hibernating. A save in progress ends first.
 - Only one secret can be visible. It is hidden when choosing another one, and when the window is minimized. On Wayland a program is not told that it has been minimized, so it is also hidden when the window stops being drawn.
 - The visible content cannot be selected, because on Linux that copies it to a second clipboard (the primary selection) which is never cleared.
+- When writing a secret, the visible field gives nothing to the clipboard of Qt, so selecting, dragging or `Ctrl+C` cannot leave a copy that is not cleared. Copying always uses `clipboard.py`. While the content is hidden, Qt does not allow copying it.
+- The dialogs stay open until the data has been saved. If it fails, what has been written is kept.
 - Texts are never interpreted as HTML, and control characters are shown escaped.
 - There is one window for each data folder. A lock file, which the system releases if the program ends, decides which one is the first. The next ones ask it to show itself through a local socket that only the user can open.
 - An unexpected error is shown and closes the program, so it never continues in an unknown state.
 
 ### Clipboard
 
-- It is off by default (`--clipboard`), because other programs can read the clipboard.
+- In the terminal it is off by default (`--clipboard`), because other programs can read the clipboard.
 - A separate process owns the clipboard and clears it, so it is cleared even if PyCryptoVault is closed or killed. The time includes the time the computer is suspended.
 - Stopping `xclip` is not enough: GNOME keeps the last text when the program that offered it ends. The text is replaced with an empty one, but only if the clipboard still has the secret.
 - The secret goes through a pipe. Command arguments are visible to other users, and `wl-copy` writes its input to a file in `/tmp`, so `xclip` is also used on Wayland, through XWayland.

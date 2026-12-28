@@ -1,0 +1,141 @@
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog,
+                               QDialogButtonBox, QFormLayout, QHBoxLayout,
+                               QLineEdit, QRadioButton, QSpinBox, QVBoxLayout,
+                               QWidget)
+
+from gui.login import plain_label
+from gui.secret_field import SecretField
+from models import InvalidSecretNameError
+from passwords import (CHARACTER_SETS, DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH,
+                       PasswordOptionsError, generate_password)
+from session import check_secret_name
+
+class _SaveDialog(QDialog):
+    """Dialog that stays open until its data has been saved."""
+
+    submitted = Signal(tuple)
+
+    def __init__(self, title, parent=None):
+        super().__init__(parent, windowTitle=title)
+        self.saving = False
+        self.setMinimumWidth(440)
+        self.form = QFormLayout()
+        self.message = plain_label()
+        font = self.message.font()
+        font.setBold(True)
+        self.message.setFont(font)
+        self.message.hide()
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save
+                                        | QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.accepted.connect(self._submit)
+        self.buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addLayout(self.form)
+        layout.addStretch()
+        layout.addWidget(self.message)
+        layout.addWidget(self.buttons)
+
+    def data(self):
+        """Returns what the user has written, or raises why it is not valid."""
+        raise NotImplementedError
+
+    def _submit(self):
+        try:
+            data = self.data()
+        except (InvalidSecretNameError, PasswordOptionsError) as e:
+            self.show_error(e)
+            return
+        self.saving = True
+        self.setEnabled(False)
+        self.submitted.emit(data)
+
+    def show_error(self, error):
+        self.saving = False
+        self.setEnabled(True)
+        self.message.setText(str(error))
+        self.message.show()
+        self.adjustSize()
+
+    def finish(self):
+        self.saving = False
+        self.accept()
+
+    def reject(self):
+        if not self.saving:
+            super().reject()
+
+class ContainerDialog(_SaveDialog):
+    def __init__(self, parent=None):
+        super().__init__("New container", parent)
+        self.name = QLineEdit()
+        self.form.addRow("&Name:", self.name)
+
+    def data(self):
+        return (self.name.text(),)
+
+class SecretDialog(_SaveDialog):
+    """Adds or edits a secret, whose content is written or generated."""
+
+    copy_requested = Signal(str)
+
+    def __init__(self, secret=None, parent=None):
+        super().__init__("Edit secret" if secret else "New secret", parent)
+        self.name = QLineEdit()
+        self.write = QRadioButton("&Write the content", checked=True)
+        self.generate = QRadioButton("&Generate a random password")
+        self.content = SecretField()
+        self.content.copy_requested.connect(self.copy_requested)
+        self.content.resized.connect(self.adjustSize)
+
+        self.length = QSpinBox(minimum=MIN_LENGTH, maximum=MAX_LENGTH,
+                               value=DEFAULT_LENGTH)
+        self.sets = {name: QCheckBox(name.capitalize(), checked=True)
+                     for name in CHARACTER_SETS}
+        self.options = QWidget()
+        options = QFormLayout(self.options)
+        options.setContentsMargins(0, 0, 0, 0)
+        options.addRow("&Length:", self.length)
+        row = QHBoxLayout()
+        for box in self.sets.values():
+            row.addWidget(box)
+        row.addStretch()
+        options.addRow("Characters:", row)
+        note = "The password is saved without showing it."
+        if secret:
+            note += (" It replaces the current content, which cannot be "
+                     "recovered.")
+        options.addRow(plain_label(note))
+
+        self.form.addRow("&Name:", self.name)
+        self.form.addRow(self.write)
+        self.form.addRow(self.content)
+        self.form.addRow(self.generate)
+        self.form.addRow(self.options)
+        self.modes = QButtonGroup(self)
+        self.modes.addButton(self.write)
+        self.modes.addButton(self.generate)
+        self.generate.toggled.connect(self._update_mode)
+        self._update_mode()
+        self.finished.connect(self._forget)
+        if secret:
+            self.name.setText(secret.name)
+            self.content.set_text(secret.data)
+
+    def _update_mode(self):
+        self.content.setVisible(self.write.isChecked())
+        self.options.setVisible(self.generate.isChecked())
+        self.adjustSize()
+
+    def _forget(self):
+        self.name.clear()
+        self.content.clear()
+
+    def data(self):
+        name = self.name.text()
+        check_secret_name(name)
+        if self.write.isChecked():
+            return name, self.content.text()
+        return name, generate_password(
+            self.length.value(),
+            [name for name, box in self.sets.items() if box.isChecked()])

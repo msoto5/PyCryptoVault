@@ -1,17 +1,22 @@
+import math
 import os
 import traceback
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QApplication, QMainWindow, QMessageBox,
                                QProgressBar, QStackedWidget)
 
 import session
+from clipboard import MAX_SECONDS, Clipboard, ClipboardError
+from gui.dialogs import ContainerDialog, SecretDialog
 from gui.inactivity import InactivityMonitor
 from gui.login import LoginPage, RegisterPage
 from gui.system_lock import SystemLock
 from gui.tasks import TaskRunner
 from gui.vault_page import VaultPage
+from models import ContainerNotFoundError, SecretNotFoundError
 from vault_app import AuthException, UserDeletedError
+from watch import now
 
 class MainWindow(QMainWindow):
     """The only window. It has one session at most.
@@ -58,6 +63,10 @@ class MainWindow(QMainWindow):
             lambda: self.end_session("The session has been closed due to inactivity."))
         self.inactivity_warning = None
 
+        self.copied_until = 0
+        self.copy_timer = QTimer(self, interval=200)
+        self.copy_timer.timeout.connect(self._show_countdown)
+
         self.system = system or SystemLock(parent=self)
         self.system.locked.connect(lambda: self.lock(
             "The session has been closed because the screen was locked."))
@@ -69,8 +78,14 @@ class MainWindow(QMainWindow):
         self.register_page.other_requested.connect(self.show_login)
         self.register_page.submitted.connect(self.register)
         self.vault_page.logout_requested.connect(self.end_session)
-        self.vault_page.reload_requested.connect(self.load_containers)
+        self.vault_page.reload_requested.connect(lambda: self.load_containers())
         self.vault_page.container_selected.connect(self.load_container)
+        self.vault_page.new_container_requested.connect(self.new_container)
+        self.vault_page.delete_container_requested.connect(self.delete_container)
+        self.vault_page.new_secret_requested.connect(self.new_secret)
+        self.vault_page.edit_secret_requested.connect(self.edit_secret)
+        self.vault_page.delete_secret_requested.connect(self.delete_secret)
+        self.vault_page.copy_requested.connect(self.copy_secret)
         self.show_login()
 
     ### Pages
@@ -152,21 +167,22 @@ class MainWindow(QMainWindow):
         session.delete_credentials()
 
     ### Operations
-    def load_containers(self):
-        self.runner.run(self.vault.list_containers, self._show_containers,
+    def load_containers(self, select=None):
+        self.runner.run(self.vault.list_containers,
+                        lambda found: self._show_containers(found, select),
                         self.show_error, blocking=False)
 
-    def _show_containers(self, containers):
-        self.vault_page.show_containers(containers)
+    def _show_containers(self, containers, select):
+        self.vault_page.show_containers(containers, select)
         if self.vault_page.container:
             self.load_container(self.vault_page.container)
 
-    def load_container(self, container):
+    def load_container(self, container, last=False):
         def show(secrets):
             # Another one may have been selected meanwhile
             item = self.vault_page.container_list.currentItem()
             if item and item.data(Qt.ItemDataRole.UserRole).id == container.id:
-                self.vault_page.show_container(container, secrets)
+                self.vault_page.show_container(container, secrets, last)
 
         def failed(error):
             self.vault_page.close_container()
@@ -174,6 +190,125 @@ class MainWindow(QMainWindow):
 
         self.runner.run(lambda: self.vault.show_container(container.id),
                         show, failed, blocking=False)
+
+    ### Changes
+    def _open_dialog(self, dialog, save, then):
+        """Opens a dialog that closes when its data has been saved.
+
+        Args:
+            save: Function that receives the data, in the other thread.
+            then: Function that receives the result, after closing.
+        """
+        def saved(result):
+            dialog.finish()
+            then(result)
+
+        def failed(error):
+            dialog.show_error(error)    # What has been written is kept
+            if isinstance(error, (ContainerNotFoundError, SecretNotFoundError)):
+                self.load_containers()
+            elif (isinstance(error, UserDeletedError)
+                    or not isinstance(error, session.USER_ERRORS)):
+                self.show_error(error)
+
+        dialog.submitted.connect(
+            lambda data: self.runner.run(lambda: save(*data), saved, failed))
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.open()
+
+    def new_container(self):
+        self._open_dialog(ContainerDialog(self), self.vault.create_container,
+                          lambda container: self.load_containers(container.id))
+
+    def delete_container(self):
+        container = self.vault_page.container
+        if container:
+            self._confirm(
+                f"Delete the container '{container.name}' and all its secrets?",
+                lambda: self.vault.delete_container(container.id),
+                self.load_containers)
+
+    def new_secret(self):
+        container = self.vault_page.container
+        if container:
+            dialog = SecretDialog(parent=self)
+            dialog.copy_requested.connect(self.copy)
+            self._open_dialog(
+                dialog, lambda *data: self.vault.add_secret(container.id, *data),
+                lambda _: self.load_container(container, last=True))
+
+    def edit_secret(self):
+        container = self.vault_page.container
+        secret = self.vault_page.selected_secret()
+        if secret:
+            self.vault_page.hide_content()
+            dialog = SecretDialog(secret, self)
+            dialog.copy_requested.connect(self.copy)
+            self._open_dialog(
+                dialog,
+                lambda *data: self.vault.edit_secret(container.id, secret, *data),
+                lambda _: self.load_container(container))
+
+    def delete_secret(self):
+        container = self.vault_page.container
+        secret = self.vault_page.selected_secret()
+        if secret:
+            self._confirm(
+                f"Delete the secret '{secret.name}'?",
+                lambda: self.vault.delete_secret(container.id, secret),
+                lambda: self.load_container(container))
+
+    def _confirm(self, question, action, then):
+        box = QMessageBox(QMessageBox.Icon.Warning, "Delete",
+                          session.printable(question), parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setInformativeText("It cannot be recovered.")
+        delete = box.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+
+        def failed(error):
+            self.show_error(error)
+            if self.monitor.active:
+                self.load_containers()
+
+        delete.clicked.connect(
+            lambda: self.runner.run(action, lambda _: then(), failed))
+        box.finished.connect(box.deleteLater)
+        box.open()
+
+    ### Clipboard
+    def copy_secret(self):
+        if secret := self.vault_page.selected_secret():
+            self.copy(secret.data)
+
+    def copy(self, text):
+        """Copies a text, which a separate process clears on time."""
+        until = now() + MAX_SECONDS
+
+        def copied(_):
+            self.copied_until = until
+            self._show_countdown()
+            self.copy_timer.start()
+
+        def failed(error):
+            if isinstance(error, ClipboardError):
+                self.show_message("The secret has not been copied", str(error))
+            else:
+                self.fail(error)
+
+        self.runner.run(lambda: Clipboard().copy(text), copied, failed,
+                        blocking=False)
+
+    def _show_countdown(self):
+        left = math.ceil(self.copied_until - now())
+        if left > 0:
+            self.statusBar().showMessage(
+                f"Copied. The clipboard will be cleared within {left} seconds.")
+        else:
+            self.copy_timer.stop()
+            self.statusBar().clearMessage()
 
     ### Messages
     def show_message(self, title, text, icon=QMessageBox.Icon.Warning, then=None):
