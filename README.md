@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/msoto5/PyCryptoVault/actions/workflows/tests.yml/badge.svg)](https://github.com/msoto5/PyCryptoVault/actions/workflows/tests.yml)
 
-PyCryptoVault is a command-line vault for passwords and other secrets, written in Python. Secrets are grouped in containers, each one encrypted with its own key, and can be backed up to Google Drive.
+PyCryptoVault is a vault for passwords and other secrets, written in Python, with a graphical interface and a command-line client. Secrets are grouped in containers, each one encrypted with its own key, and can be backed up to Google Drive.
 
 It started as a lab project for the Cybersecurity course at Universidad Autónoma de Madrid (UAM) in 2025, and was later updated with authenticated encryption, safer file handling and automated tests.
 
@@ -31,7 +31,7 @@ Up/Down: select  Enter: show/hide  e: edit  d: delete  q: exit
 - Optional copy to the clipboard, which is cleared within 10 seconds
 - Sessions close after 5 minutes without activity, and when the computer is locked or suspended
 - Optional backup to Google Drive, already encrypted and with access only to its own files
-- Interactive menu, and commands that can be used in scripts
+- Graphical interface, interactive menu in the terminal, and commands that can be used in scripts
 
 ## Installation
 
@@ -62,7 +62,13 @@ python pycryptovault.py -u alice add-secret web
 python pycryptovault.py -u alice show-container web
 ```
 
-There is also a [graphical interface](docs/user-manual.md#graphical-interface), in development.
+To use the [graphical interface](docs/user-manual.md#graphical-interface), install its requirements from the project folder and open it:
+
+```bash
+python -m pip install -r requirements-gui.txt
+cd src
+python pycryptovault_gui.py
+```
 
 The [user manual](docs/user-manual.md) explains every command, how to set up Google Drive and how to run the demo.
 

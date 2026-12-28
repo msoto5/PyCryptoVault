@@ -2,20 +2,22 @@ import math
 import os
 import traceback
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QDateTime, QEvent, QLocale, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QApplication, QMainWindow, QMessageBox,
                                QProgressBar, QStackedWidget)
 
 import session
+from backup import BackupError, LoginCanceledError
 from clipboard import MAX_SECONDS, Clipboard, ClipboardError
-from gui.dialogs import ContainerDialog, SecretDialog
+from gui.dialogs import ContainerDialog, GoogleLoginDialog, SecretDialog
 from gui.inactivity import InactivityMonitor
 from gui.login import LoginPage, RegisterPage
 from gui.system_lock import SystemLock
 from gui.tasks import TaskRunner
 from gui.vault_page import VaultPage
 from models import ContainerNotFoundError, SecretNotFoundError
-from vault_app import AuthException, UserDeletedError
+from vault_app import (AuthException, DeletionError, FileCorruptedException,
+                       UserDeletedError)
 from watch import now
 
 class MainWindow(QMainWindow):
@@ -86,6 +88,11 @@ class MainWindow(QMainWindow):
         self.vault_page.edit_secret_requested.connect(self.edit_secret)
         self.vault_page.delete_secret_requested.connect(self.delete_secret)
         self.vault_page.copy_requested.connect(self.copy_secret)
+        self.vault_page.link_requested.connect(self.link_drive)
+        self.vault_page.backup_requested.connect(self.back_up)
+        self.vault_page.restore_requested.connect(self.restore)
+        self.vault_page.delete_user_requested.connect(self.delete_user)
+        self.login_page.restore_requested.connect(self.restore)
         self.show_login()
 
     ### Pages
@@ -93,6 +100,12 @@ class MainWindow(QMainWindow):
         self.register_page.clear_passwords()
         self.pages.setCurrentWidget(self.login_page)
         self.login_page.open(message)
+        self.login_page.restore_button.hide()
+        self.runner.run(
+            self.vault.has_local_data,
+            lambda found: self.login_page.restore_button.setVisible(not found),
+            lambda error: self.login_page.show_message(str(error)) if isinstance(
+                error, session.USER_ERRORS) else self.fail(error), blocking=False)
 
     def show_register(self):
         self.login_page.clear_passwords()
@@ -101,8 +114,16 @@ class MainWindow(QMainWindow):
 
     ### Session
     def login(self, username, password):
-        self.runner.run(lambda: self.vault.login(username, password),
-                        lambda _: self.start_session(), self._login_failed)
+        def attempt():
+            try:
+                self.vault.login(username, password)
+            except FileCorruptedException:
+                raise       # The user can be deleted if the password is right
+            except Exception:
+                self.vault.logout()
+                raise
+
+        self.runner.run(attempt, lambda _: self.start_session(), self._login_failed)
 
     def _login_failed(self, error):
         if isinstance(error, AuthException):
@@ -115,7 +136,20 @@ class MainWindow(QMainWindow):
         elif not isinstance(error, session.USER_ERRORS):
             self.fail(error)
             return
+        elif isinstance(error, FileCorruptedException) and self.vault.user:
+            self._offer_deletion(error)
+            return
         self.login_page.open(f"Login failed: {error}")
+
+    def _offer_deletion(self, error):
+        """The password is right, but the data cannot be read."""
+        self.failed_attempts = 0
+        self.monitor.start()    # The keys are in memory, as in a session
+        self.system.delay_sleep()
+        self._confirm_user_deletion(
+            f"Login failed: {error}\n\nThis user can only be deleted. Delete "
+            f"'{self.vault.user.username}' and all their containers?",
+            otherwise=lambda: self.end_session(f"Login failed: {error}"))
 
     def register(self, username, password):
         def failed(error):
@@ -148,14 +182,16 @@ class MainWindow(QMainWindow):
             if widget is not self:
                 widget.close()
         self.vault_page.clear()
-        self.show_login(message)
         self.runner.forget_answers()
+        self.show_login(message)
         self.runner.run(self._logout, lambda _: self.system.allow_sleep(), self.fail)
 
     def lock(self, message):
         """Closes the session, if any, when nobody is at the computer."""
         if self.runner.busy:    # A save is never interrupted
             self.lock_when_idle = message
+            self.vault_page.hide_content()
+            self.vault.cancel_google_login()
         elif self.monitor.active:
             self.end_session(message)
         else:
@@ -207,7 +243,7 @@ class MainWindow(QMainWindow):
             dialog.show_error(error)    # What has been written is kept
             if isinstance(error, (ContainerNotFoundError, SecretNotFoundError)):
                 self.load_containers()
-            elif (isinstance(error, UserDeletedError)
+            if (isinstance(error, UserDeletedError) or self.lock_when_idle
                     or not isinstance(error, session.USER_ERRORS)):
                 self.show_error(error)
 
@@ -259,24 +295,136 @@ class MainWindow(QMainWindow):
                 lambda: self.load_container(container))
 
     def _confirm(self, question, action, then):
-        box = QMessageBox(QMessageBox.Icon.Warning, "Delete",
-                          session.printable(question), parent=self)
-        box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setInformativeText("It cannot be recovered.")
-        delete = box.addButton("Delete", QMessageBox.ButtonRole.DestructiveRole)
-        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
-        box.setDefaultButton(cancel)
-        box.setEscapeButton(cancel)
-
         def failed(error):
             self.show_error(error)
             if self.monitor.active:
                 self.load_containers()
 
-        delete.clicked.connect(
-            lambda: self.runner.run(action, lambda _: then(), failed))
+        self._ask("Delete", session.printable(question), "It cannot be recovered.",
+                  lambda: self.runner.run(action, lambda _: then(), failed))
+
+    def _ask(self, accept, question, details, then, otherwise=None):
+        """Asks before something that cannot be undone. By default it cancels."""
+        box = QMessageBox(QMessageBox.Icon.Warning, accept, question, parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setInformativeText(details)
+        delete = box.addButton(accept, QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        delete.clicked.connect(lambda: then())
+        if otherwise:
+            cancel.clicked.connect(lambda: otherwise())
         box.finished.connect(box.deleteLater)
         box.open()
+
+    def delete_user(self):
+        self._confirm_user_deletion(
+            f"Delete the user '{self.vault.user.username}' and all their containers?")
+
+    def _confirm_user_deletion(self, question, otherwise=None):
+        def failed(error):
+            if (isinstance(error, DeletionError)
+                    or self.pages.currentWidget() is not self.vault_page):
+                self.end_session(str(error))
+            else:
+                self.show_error(error)
+
+        self._ask("Delete", question,
+                  "It cannot be recovered. The backup in Google Drive, if any, "
+                  "is not deleted.",
+                  lambda: self.runner.run(
+                      self.vault.delete_user,
+                      lambda _: self.end_session("The user has been deleted."),
+                      failed),
+                  otherwise)
+
+    ### Google Drive
+    def _use_drive(self, action, then, text):
+        """Runs an operation, after linking the account if it is not."""
+        self.vault_page.hide_content()  # It can take long
+
+        def failed(error):
+            self.statusBar().clearMessage()
+            if not isinstance(error, LoginCanceledError):
+                self.show_error(error)
+
+        def done(result):
+            self.statusBar().clearMessage()
+            then(result)
+
+        def run():
+            self.statusBar().showMessage(text)
+            self.runner.run(action, done, failed)
+
+        if self.vault.is_google_drive_linked():
+            run()
+            return
+
+        dialog = GoogleLoginDialog(self)
+        dialog.rejected.connect(self.vault.cancel_google_login)
+        # With a saved access there is nothing to accept
+        delay = QTimer(dialog, singleShot=True, interval=700)
+        delay.timeout.connect(dialog.open)
+        delay.start()
+
+        def close_dialog():
+            delay.stop()
+            dialog.accept()
+            dialog.deleteLater()
+
+        def linked(_):
+            close_dialog()
+            if self.lock_when_idle:
+                self.statusBar().clearMessage()
+                self.lock_when_idle += "\nThe Google Drive operation has not been done."
+            elif not self.close_when_idle:
+                run()
+
+        def not_linked(error):
+            close_dialog()
+            failed(error)
+
+        self.statusBar().showMessage("Linking the Google Drive account\u2026")
+        self.runner.run(self.vault.link_google_drive, linked, not_linked)
+
+    def link_drive(self):
+        self._use_drive(lambda: None, lambda _: self.show_message(
+            "Google Drive", "Google Drive account linked successfully.",
+            QMessageBox.Icon.Information), "")
+
+    def back_up(self):
+        self._use_drive(self.vault.backup_to_google_drive, lambda _: self.show_message(
+            "Google Drive", "Backup to Google Drive completed successfully.",
+            QMessageBox.Icon.Information), "Uploading the backup\u2026")
+
+    def restore(self):
+        self._use_drive(self.vault.download_backup, self._confirm_restore,
+                        "Downloading the backup\u2026")
+
+    def _confirm_restore(self, backup):
+        def restore():
+            self.runner.run(
+                lambda: self.vault.restore_backup(backup),
+                lambda _: self.end_session(
+                    "Backup restored successfully. Log in again."),
+                self.show_error)
+
+        if backup is None:
+            self.show_message(
+                "Google Drive", "The local data is the same as the backup. "
+                "Nothing to restore.", QMessageBox.Icon.Information)
+        elif not backup.local_files:
+            restore()
+        else:
+            date = QDateTime.fromString(backup.date, Qt.DateFormat.ISODate)
+            text = QLocale().toString(date.toLocalTime(),
+                                      QLocale.FormatType.ShortFormat)
+            self._ask("Replace", "The local data is different from the backup of "
+                      f"{text or backup.date}. Replace the data of ALL the local "
+                      "users with the backup?",
+                      "What is not in the backup will be lost. The session will "
+                      "be closed.", restore)
 
     ### Clipboard
     def copy_secret(self):
@@ -322,7 +470,11 @@ class MainWindow(QMainWindow):
     def show_error(self, error):
         if isinstance(error, UserDeletedError):
             self.end_session(f"{error} The session has been closed.")
-        elif isinstance(error, session.USER_ERRORS):
+        elif (isinstance(error, (*session.USER_ERRORS, BackupError))
+                and self.lock_when_idle):
+            # The session is about to be closed, and its messages with it
+            self.lock_when_idle += f"\nThe last operation failed: {error}"
+        elif isinstance(error, (*session.USER_ERRORS, BackupError)):
             self.show_message("Error", str(error))
         else:
             self.fail(error)
@@ -412,6 +564,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         if self.runner.busy:    # A save is never interrupted
             self.close_when_idle = True
+            self.vault.cancel_google_login()
             event.ignore()
             return
         self.monitor.stop()

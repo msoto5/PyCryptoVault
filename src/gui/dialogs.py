@@ -65,6 +65,20 @@ class _SaveDialog(QDialog):
         if not self.saving:
             super().reject()
 
+class GoogleLoginDialog(QDialog):
+    """Shown while the user accepts the access in the browser."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent, windowTitle="Google Drive")
+        self.message = plain_label(
+            "Accept the access to Google Drive in your browser.")
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.rejected.connect(self.reject)
+        self.setMinimumWidth(360)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.message)
+        layout.addWidget(self.buttons)
+
 class ContainerDialog(_SaveDialog):
     def __init__(self, parent=None):
         super().__init__("New container", parent)
