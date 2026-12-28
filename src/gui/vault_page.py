@@ -286,7 +286,8 @@ class VaultPage(QWidget):
         self.secret_label.setText(printable(secret.name) if secret else "")
         self.content.setPlainText(printable(secret.data) if self.revealed
                                   else HIDDEN_CONTENT)
-        self.show_button.setText("&Hide" if self.revealed else "&Show")
+        # The same shortcut for both. Alt+S is for a new secret
+        self.show_button.setText("&Hide" if self.revealed else "S&how")
 
     def hideEvent(self, event):
         self.hide_content()

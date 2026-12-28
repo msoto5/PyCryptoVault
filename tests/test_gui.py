@@ -7,15 +7,17 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEventLoop, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QExposeEvent, QGuiApplication, QRegion
+from PySide6.QtGui import QExposeEvent, QGuiApplication, QKeySequence, QRegion
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QLabel,
+                               QMessageBox)
 
 import backup
 import gui.window
 import pycryptovault_gui
 from clipboard import ClipboardError
 from gui import inactivity
+from gui.dialogs import SecretDialog
 from gui.inactivity import InactivityMonitor
 from gui.single_instance import SingleInstance
 from gui.vault_page import HIDDEN_CONTENT
@@ -495,3 +497,38 @@ def test_main_opens_and_closes_the_window(app, vaults_dir, runtime_dir, monkeypa
 
     QTimer.singleShot(200, close)
     assert pycryptovault_gui.main() == 0
+
+
+### Keyboard
+def shortcuts(widget):
+    """Keys of the visible buttons and labels."""
+    found = [QKeySequence.mnemonic(w.text()).toString()
+             for kind in (QAbstractButton, QLabel) for w in widget.findChildren(kind)
+             if w.isVisible() and (kind is QAbstractButton or w.buddy())]
+    return sorted(filter(None, found))
+
+
+def test_shortcuts_are_not_repeated(window, other):
+    window.show_register()
+    pages = [shortcuts(window)]
+    window.show_login()
+    pages.append(shortcuts(window))
+    page = open_web(window)
+    pages.append(shortcuts(window))
+    page.show_button.click()
+    pages.append(shortcuts(window))
+    page.edit_secret_button.click()
+    dialog, = window.findChildren(SecretDialog)
+    pages.append(shortcuts(dialog))
+    dialog.generate.setChecked(True)
+    pages.append(shortcuts(dialog))
+    dialog.reject()
+    for found in pages:
+        assert found and len(set(found)) == len(found), found
+
+
+def test_same_shortcut_shows_and_hides_the_secret(window, other):
+    page = open_web(window)
+    assert (QKeySequence.mnemonic(page.show_button.text()) == QKeySequence("Alt+H"))
+    page.show_button.click()
+    assert (QKeySequence.mnemonic(page.show_button.text()) == QKeySequence("Alt+H"))
