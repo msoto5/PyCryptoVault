@@ -423,8 +423,6 @@ class AuthSystem:
         SPECIAL_CHARS (str): Regular expression for special characters in passwords.
         PASSWORD_TIP_CONTAINS (list): Tips for valid passwords.
     """
-    USERNAME_VALID_CHARS = r"^[a-zA-Z0-9_-]+$"
-
     @classmethod
     def register(cls, username: str, password: str) -> User:
         logging.debug("AuthSystem registering user: %s", username)
@@ -507,7 +505,8 @@ class AuthSystem:
     ]
     @classmethod
     def validate_username(cls, username: str) -> bool:
-        return bool(re.match(cls.USERNAME_VALID_CHARS, username))
+        # Unlike match, it does not accept a line break at the end
+        return bool(re.fullmatch(cls.USERNAME_VALID_CHARS, username))
 
     PASSWORD_MIN_LENGTH = 10
     SPECIAL_CHARS = r'[!@#$%^&*()_+[\]{};:\'",.<>?/`~]'

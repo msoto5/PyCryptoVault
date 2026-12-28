@@ -272,3 +272,13 @@ def test_id_is_found_before_a_container_with_that_name(vault):
     vault.delete_container_search(container.id)
     assert [c.id for c in vault.list_containers()] == [other.id]
     assert vault.list_containers(other.name).id == other.id
+
+
+@pytest.mark.parametrize("name", ["bob\n", "bob\n\n", "\nbob", "1bob", "a/b", "..", ""])
+def test_invalid_usernames_are_rejected(vaults_dir, name):
+    vault = PyCryptoVault()
+    assert vault.is_username_valid(name, is_a_new_user=True) == (False, False)
+    for action in (vault.register, vault.login):
+        with pytest.raises(AuthException, match="Invalid username"):
+            action(name, PASSWORD)
+    assert not list(vaults_dir.iterdir())
