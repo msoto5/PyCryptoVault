@@ -66,6 +66,18 @@ def _explain_errors():
         raise BackupError(f"Could not connect to Google Drive: {e}") from e
 
 
+@dataclass(frozen=True)
+class SavedBackup:
+    """The backup that is in Google Drive.
+
+    Attributes:
+        id (str): Its file.
+        date (str): When it was made, in ISO format.
+    """
+    id: str
+    date: str
+
+
 @dataclass
 class DownloadedBackup:
     """A backup that is different from the local data.
@@ -202,24 +214,53 @@ class BackupManager:
             ).execute(num_retries=RETRIES)["files"]
         return found[0] if found else None
 
-    def upload_backup(self):
-        """Uploads the local data, replacing the previous backup."""
+    def find_backup(self):
+        """Returns the SavedBackup that a new one would replace, or None."""
+        found = self._find_backup()
+        return SavedBackup(found["id"], found["modifiedTime"]) if found else None
+
+    def upload_backup(self, replaces: SavedBackup = None):
+        """Uploads the local data.
+
+        Args:
+            replaces: The previous backup, which the user has agreed to
+                replace. Nothing is uploaded if it is not the current one.
+        """
         files = self._read_local_files()
         if not files:
             raise BackupError("There is no local data to back up.")
 
-        previous = self._find_backup()
+        previous = self.find_backup()
+        if previous != replaces:
+            raise BackupError("The backup in Google Drive has changed meanwhile. "
+                              "Nothing has been uploaded. Try again.")
         media = MediaIoBaseUpload(io.BytesIO(self._pack(files)),
                                   mimetype="application/zip", resumable=True)
         with _explain_errors():
             if previous:
                 request = self.drive.files().update(
-                    fileId=previous["id"], media_body=media, fields="id")
+                    fileId=previous.id, media_body=media, fields="id")
             else:
                 request = self.drive.files().create(
                     body={"name": self.BACKUP_NAME}, media_body=media,
                     fields="id")
             request.execute(num_retries=RETRIES)
+
+    def save_backup(self, confirm):
+        """Uploads the local data, asking before replacing another backup.
+
+        Args:
+            confirm: Function that receives the date of the previous backup and
+                returns whether it can be replaced.
+
+        Returns:
+            str: "saved" or "canceled".
+        """
+        previous = self.find_backup()
+        if previous and not confirm(previous.date):
+            return "canceled"
+        self.upload_backup(previous)
+        return "saved"
 
     def download_backup(self):
         """Downloads the backup without changing the local data.

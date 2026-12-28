@@ -412,11 +412,8 @@ class MainWindow(QMainWindow):
 
         def linked(_):
             close_dialog()
-            if self.lock_when_idle:
-                self.statusBar().clearMessage()
-                self.lock_when_idle += "\nThe Google Drive operation has not been done."
-            elif not self.close_when_idle:
-                run()
+            self.statusBar().clearMessage()
+            self._continue_drive(run)
 
         def not_linked(error):
             close_dialog()
@@ -425,19 +422,54 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Linking the Google Drive account\u2026")
         self.runner.run(self.vault.link_google_drive, linked, not_linked)
 
+    def _continue_drive(self, step):
+        """Does the next step, unless the session is about to be closed."""
+        if self.lock_when_idle:
+            self.lock_when_idle += "\nThe Google Drive operation has not been done."
+        elif not self.close_when_idle:
+            step()
+
     def link_drive(self):
         self._use_drive(lambda: None, lambda _: self.show_message(
             "Google Drive", "Google Drive account linked successfully.",
             QMessageBox.Icon.Information), "")
 
     def back_up(self):
-        self._use_drive(self.vault.backup_to_google_drive, lambda _: self.show_message(
-            "Google Drive", "Backup to Google Drive completed successfully.",
-            QMessageBox.Icon.Information), "Uploading the backup\u2026")
+        def ask(previous):
+            def upload():
+                self._use_drive(
+                    lambda: self.vault.upload_backup(previous),
+                    lambda _: self.show_message(
+                        "Google Drive", "Backup to Google Drive completed successfully.",
+                        QMessageBox.Icon.Information), "Uploading the backup\u2026")
+
+            if previous:
+                self._ask("Replace", "There is already a backup of "
+                          f"{self._local_date(previous.date)}. Replace it with the "
+                          "data of this computer?",
+                          "The previous backup will be lost.", upload)
+            else:
+                upload()
+
+        self._use_drive(
+            self.vault.find_backup,
+            lambda previous: self._continue_drive(lambda: ask(previous)),
+            "Looking for the previous backup\u2026")
+
+    @staticmethod
+    def _local_date(date):
+        """
+        Args:
+            date: In ISO format.
+        """
+        local = QDateTime.fromString(date, Qt.DateFormat.ISODate).toLocalTime()
+        return QLocale().toString(local, QLocale.FormatType.ShortFormat) or date
 
     def restore(self):
-        self._use_drive(self.vault.download_backup, self._confirm_restore,
-                        "Downloading the backup\u2026")
+        self._use_drive(
+            self.vault.download_backup,
+            lambda backup: self._continue_drive(lambda: self._confirm_restore(backup)),
+            "Downloading the backup\u2026")
 
     def _confirm_restore(self, backup):
         def restore():
@@ -459,12 +491,9 @@ class MainWindow(QMainWindow):
         elif not backup.local_files:
             restore()
         else:
-            date = QDateTime.fromString(backup.date, Qt.DateFormat.ISODate)
-            text = QLocale().toString(date.toLocalTime(),
-                                      QLocale.FormatType.ShortFormat)
             self._ask("Replace", "The local data is different from the backup of "
-                      f"{text or backup.date}. Replace the data of ALL the local "
-                      "users with the backup?",
+                      f"{self._local_date(backup.date)}. Replace the data of ALL "
+                      "the local users with the backup?",
                       "What is not in the backup will be lost. The session will "
                       "be closed.", restore, otherwise=self._forget_drive)
 

@@ -311,9 +311,14 @@ def parse_args():
     )
 
     # Command: backup-to-google-drive
-    subparsers.add_parser(
+    parser_backup = subparsers.add_parser(
         "backup-to-google-drive",
         help="Backup to Google Drive"
+    )
+    parser_backup.add_argument(
+        "-y", "--yes",
+        action="store_true",
+        help="Replace the previous backup without asking"
     )
 
     # Command: load-backup-from-google-drive
@@ -332,6 +337,23 @@ def run_drive_action(action, success_message):
         print("Error:", e)
         return
     print(success_message)
+
+def back_up(vault: PyCryptoVault, skip_confirm=False):
+    def confirm_replace(backup_date):
+        if skip_confirm:
+            return True
+        print(f"There is already a backup of {backup_date}.")
+        return confirm("Replace it with the data of this computer?")
+
+    try:
+        result = vault.backup_to_google_drive(confirm_replace)
+    except BackupError as e:
+        print("Error:", e)
+        return
+    if result == "saved":
+        print("Backup to Google Drive completed successfully.")
+    else:
+        print("Operation canceled. The backup has not been changed.")
 
 def confirm_restore(backup_date):
     print(f"The local data is different from the backup of {backup_date}.")
@@ -393,7 +415,7 @@ def execute_command(cmds, vault: PyCryptoVault, clipboard=None):
         run_drive_action(vault.link_google_drive, "Google Drive account linked successfully.")
 
     elif cmds.command == "backup-to-google-drive":
-        run_drive_action(vault.backup_to_google_drive, "Backup to Google Drive completed successfully.")
+        back_up(vault, skip_confirm=cmds.yes)
 
     elif cmds.command == "load-backup-from-google-drive":
         restore_backup(vault)
@@ -939,7 +961,7 @@ def run_menu_option(option, vault: PyCryptoVault, clipboard=None):
     elif option == "6":
         run_drive_action(vault.link_google_drive, "Google Drive account linked successfully.")
     elif option == "7":
-        run_drive_action(vault.backup_to_google_drive, "Backup to Google Drive completed successfully.")
+        back_up(vault)
     elif option == "8":
         return not restore_backup(vault)
     elif option == "9":

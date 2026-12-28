@@ -28,6 +28,8 @@ class FakeDrive:
 
     def __init__(self):
         self.files = {}
+        self.sizes = {}         # Only if it is not the real one
+        self.modified = "2026-01-01T00:00:00Z"
         self.fail_with = None
         self.pending = None
 
@@ -54,7 +56,9 @@ class FakeDrive:
             return httplib2.Response({"status": 200}), self.files[file_id]
         assert BackupManager.BACKUP_NAME in query["q"][0]
         return self.reply({"files": [
-            {"id": i, "modifiedTime": "2026-01-01T00:00:00Z"} for i in self.files]})
+            {"id": i, "modifiedTime": self.modified,
+             "size": str(self.sizes.get(i, len(content)))}
+            for i, content in self.files.items()]})
 
     @staticmethod
     def reply(data, status=200, **headers):
@@ -121,7 +125,7 @@ def make_zip(names):
 
 
 def test_backup_and_restore_on_a_new_computer(vault, drive, vaults_dir):
-    vault.backup_to_google_drive()
+    vault.upload_backup()
     os.rename(vaults_dir, vaults_dir.parent / "perdida")
 
     new = PyCryptoVault()
@@ -137,10 +141,10 @@ def test_backup_and_restore_on_a_new_computer(vault, drive, vaults_dir):
 
 
 def test_second_backup_updates_the_same_file(vault, drive, vaults_dir):
-    vault.backup_to_google_drive()
+    vault.upload_backup()
     (vaults_dir / USER / ".tmp-resto").write_bytes(b"a medias")
     vault.delete_container_search("correo")
-    vault.backup_to_google_drive()
+    assert vault.backup_to_google_drive(lambda date: True) == "saved"
     assert len(drive.files) == 1
     content, = drive.files.values()
     names = zipfile.ZipFile(io.BytesIO(content)).namelist()
@@ -150,8 +154,67 @@ def test_second_backup_updates_the_same_file(vault, drive, vaults_dir):
         + [f"{USER}/.keys/{USER}_{n}" for n in ("salt", "private_key", "public_key")])
 
 
+def test_replacing_a_backup_asks_first(vault, drive):
+    assert vault.backup_to_google_drive(no_confirm) == "saved"
+    before = dict(drive.files)
+    vault.create_container("nuevo")
+    asked = []
+    assert vault.backup_to_google_drive(asked.append) == "canceled"
+    assert asked == [drive.modified] and drive.files == before
+    with pytest.raises(BackupError, match="changed"):
+        vault.upload_backup()       # It never replaces one that nobody has seen
+    assert drive.files == before
+    assert vault.backup_to_google_drive(lambda date: True) == "saved"
+    assert drive.files.keys() == before.keys() and drive.files != before
+
+
+@pytest.mark.parametrize("change", ["modified", "deleted", "another"])
+def test_backup_changed_while_asking_is_not_replaced(vault, drive, change):
+    vault.upload_backup()
+    vault.create_container("nuevo")
+    before = {}
+
+    def confirm(date):
+        if change == "modified":
+            drive.modified = "2026-02-02T00:00:00Z"
+        elif change == "deleted":
+            drive.files.clear()
+        else:
+            drive.files = {"other": b"other"}
+        before.update(drive.files)
+        return True
+
+    with pytest.raises(BackupError, match="changed"):
+        vault.backup_to_google_drive(confirm)
+    assert drive.files == before
+
+
+def test_menu_and_command_ask_before_replacing_a_backup(
+        vault, drive, monkeypatch, capsys):
+    answers = []
+    monkeypatch.setattr("builtins.input", lambda prompt: answers.pop(0))
+    monkeypatch.setattr(pycryptovault, "getpass", lambda prompt: PASSWORD)
+    command = ["pycryptovault.py", "-u", USER, "backup-to-google-drive"]
+    pycryptovault.run_menu_option("7", vault)       # The first one does not ask
+    assert "completed" in capsys.readouterr().out
+
+    vault.create_container("nuevo")
+    before = dict(drive.files)
+    answers += ["", ""]
+    pycryptovault.run_menu_option("7", vault)
+    monkeypatch.setattr("sys.argv", command)
+    pycryptovault.main()
+    output = capsys.readouterr().out
+    assert output.count(drive.modified) == output.count("canceled") == 2
+    assert "completed" not in output and drive.files == before and not answers
+
+    monkeypatch.setattr("sys.argv", [*command, "--yes"])
+    pycryptovault.main()
+    assert "completed" in capsys.readouterr().out and drive.files != before
+
+
 def test_restore_asks_only_when_data_is_different(vault, drive, vaults_dir):
-    vault.backup_to_google_drive()
+    vault.upload_backup()
     assert vault.load_backup_from_google_drive(no_confirm) == "unchanged"
 
     vault.create_container("nuevo")
@@ -186,7 +249,7 @@ def test_invalid_backup_keeps_local_data(vault, drive, vaults_dir, content):
 
 
 def test_failed_swap_recovers_local_data(vault, drive, vaults_dir, monkeypatch):
-    vault.backup_to_google_drive()
+    vault.upload_backup()
     vault.create_container("nuevo")
     before = snapshot(vaults_dir.parent)
     rename = os.rename
@@ -219,7 +282,7 @@ def test_errors_never_announce_success(vault, drive, monkeypatch, capsys):
 
 
 def test_restoring_from_the_menu_ends_the_session(vault, drive, monkeypatch, capsys):
-    vault.backup_to_google_drive()
+    vault.upload_backup()
     vault.create_container("nuevo")
     answers = ["8", "y"]
     monkeypatch.setattr("builtins.input", lambda prompt: answers.pop(0))
@@ -230,7 +293,7 @@ def test_restoring_from_the_menu_ends_the_session(vault, drive, monkeypatch, cap
 
 def test_cli_restores_without_login_only_if_there_is_no_data(
         vault, drive, vaults_dir, monkeypatch, capsys):
-    vault.backup_to_google_drive()
+    vault.upload_backup()
     prompts = []
 
     def ask(prompt):
@@ -333,7 +396,7 @@ def test_rejected_or_abandoned_login(google, google_files, monkeypatch, answer, 
 
 
 def test_client_secrets_problems_are_explained(google_files, vaults_dir, capsys):
-    pycryptovault.run_drive_action(PyCryptoVault().backup_to_google_drive, "completado")
+    pycryptovault.run_drive_action(PyCryptoVault().link_google_drive, "completado")
     output = capsys.readouterr().out
     assert "Google Drive Setup" in output
     assert "completado" not in output

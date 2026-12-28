@@ -169,6 +169,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 ### Backup
 
 - The backup is a single zip with the encrypted data of all the local users, so an interrupted upload never leaves a mixed copy.
+- Replacing the previous backup always asks first, showing its date: on a new computer it could be the only copy of the data. Nothing is locked while asking, so before uploading it checks that the backup is still the one that was shown.
 - Only the `drive.file` permission is requested: the application cannot see the rest of the Drive.
 - When restoring, file names that could leave the data folder are rejected. The new data is written apart and swapped at the end, so an error keeps the current data.
 - The session ends after restoring, because the keys in memory may not match the restored files.

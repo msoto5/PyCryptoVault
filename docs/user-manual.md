@@ -21,7 +21,7 @@ If `-u` is not given, commands ask for the username. All of them ask for the pas
 | `generate-secret <search> <name> [options]` | 4, with `Ctrl+G` | Add a secret with a random password |
 | `delete-container <search> [--yes]` | 5 | Delete a container and its secrets |
 | `link-google-drive` | 6 | Give access to Google Drive |
-| `backup-to-google-drive` | 7 | Upload a backup |
+| `backup-to-google-drive [--yes]` | 7 | Upload a backup |
 | `load-backup-from-google-drive` | 8 | Restore the backup |
 | `delete-user [--yes]` | 9 | Delete the user and all their containers |
 
@@ -153,7 +153,7 @@ The access is saved in `src/credentials.json`. The menu and the window delete it
 
 ### Backup and restore
 
-The backup is a single file called `pycryptovault-backup.zip`, with the encrypted data of **all** the users of the computer. Each backup replaces the previous one.
+The backup is a single file called `pycryptovault-backup.zip`, with the encrypted data of **all** the users of the computer. Each backup replaces the previous one. If there is one, PyCryptoVault shows its date and asks before replacing it. Check that it is not from another computer with data that you do not have in this one. If you use `backup-to-google-drive` in a script, add `--yes`.
 
 If the local data is different, PyCryptoVault asks before replacing the data of **all** the local users. After restoring you must log in again, with the password you had when the backup was made.
 

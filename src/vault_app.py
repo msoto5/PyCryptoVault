@@ -711,8 +711,17 @@ class PyCryptoVault:
     def link_google_drive(self):
         self.__get_backup_manager(linked=False).link_account()
 
-    def backup_to_google_drive(self):
-        self.__get_backup_manager().upload_backup()
+    def find_backup(self):
+        """See BackupManager.find_backup."""
+        return self.__get_backup_manager().find_backup()
+
+    def upload_backup(self, replaces=None):
+        """See BackupManager.upload_backup."""
+        self.__get_backup_manager().upload_backup(replaces)
+
+    def backup_to_google_drive(self, confirm):
+        """See BackupManager.save_backup."""
+        return self.__get_backup_manager().save_backup(confirm)
 
     def is_google_drive_linked(self):
         return self.__get_backup_manager(linked=False).drive is not None

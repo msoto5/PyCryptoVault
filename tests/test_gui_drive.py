@@ -1,5 +1,6 @@
 import os
 import shutil
+import threading
 
 import httplib2
 import pytest
@@ -61,6 +62,56 @@ def test_back_up_and_restore(window, other, drive):  # noqa: F811
     assert len(other.list_containers()) == 2
 
 
+def test_replacing_a_backup_asks_first(window, other, drive):  # noqa: F811
+    page = open_web(window)
+    choose(page.drive_button, "Back up")
+    close_message(window, "completed")
+    before = dict(drive.files)
+    other.create_container("new")
+    choose(page.drive_button, "Back up")
+    wait(lambda: message(window) and not window.runner.busy)
+    assert "already a backup" in message(window).text()
+    assert "2026-01-01T" not in message(window).text()
+    QTest.keyClick(message(window), Qt.Key.Key_Return)      # Cancel by default
+    wait(lambda: not message(window))
+    assert drive.files == before and not window.statusBar().currentMessage()
+
+    choose(page.drive_button, "Back up")
+    wait(lambda: message(window) and not window.runner.busy)
+    drive.modified = "2026-02-02T00:00:00Z"
+    click(window, "Replace")
+    close_message(window, "changed meanwhile")
+    assert drive.files == before
+
+    choose(page.drive_button, "Back up")
+    wait(lambda: message(window) and not window.runner.busy)
+    click(window, "Replace")
+    close_message(window, "completed successfully")
+    assert drive.files != before
+
+
+def test_lock_while_looking_for_the_backup_does_not_upload(
+        window, other, drive, monkeypatch):  # noqa: F811
+    page = open_web(window)
+    window.vault.link_google_drive()
+    find = window.vault.find_backup
+    started, end = threading.Event(), threading.Event()
+
+    def slow():
+        started.set()
+        end.wait(10)
+        return find()
+
+    monkeypatch.setattr(window.vault, "find_backup", slow)
+    choose(page.drive_button, "Back up")
+    wait(started.is_set)
+    window.system.locked.emit()
+    end.set()
+    wait(lambda: in_page(window, window.login_page))
+    assert "has not been done" in window.login_page.message.text()
+    assert not drive.files and not message(window)
+
+
 def test_data_changed_while_asking_is_not_replaced(window, other, drive):  # noqa: F811
     page = open_web(window)
     choose(page.drive_button, "Back up")
@@ -87,7 +138,7 @@ def test_inactivity_also_counts_while_asking(window, other, drive, clock):  # no
 
 
 def test_restore_on_a_new_computer(window, other, drive, vaults_dir):  # noqa: F811
-    other.backup_to_google_drive()
+    other.upload_backup()
     window.show_login()
     wait(lambda: in_page(window, window.login_page))
     button = window.login_page.restore_button
@@ -283,7 +334,7 @@ def test_canceled_restore_without_a_session_forgets_the_access(
         window, drive, new_computer, vaults_dir):  # noqa: F811
     source = PyCryptoVault()
     source.register(USER, PASSWORD)
-    source.backup_to_google_drive()
+    source.upload_backup()
     source.create_container("new")      # Created after the window was opened
     window.login_page.restore_button.click()
     wait(lambda: message(window))
@@ -304,7 +355,7 @@ def test_lock_without_a_session_closes_the_question(
         window, drive, new_computer, vaults_dir):  # noqa: F811
     source = PyCryptoVault()
     source.register(USER, PASSWORD)
-    source.backup_to_google_drive()
+    source.upload_backup()
     source.create_container("new")
     window.login_page.restore_button.click()
     wait(lambda: message(window))
