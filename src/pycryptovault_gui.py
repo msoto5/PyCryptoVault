@@ -9,9 +9,9 @@ except ImportError as e:
     sys.exit(f"The graphical interface is not available: {e}\n"
              "Install it with: python -m pip install -r requirements-gui.txt")
 
+import session
 from gui.single_instance import SingleInstance
 from gui.window import MainWindow
-from session import protect_memory
 from vault_app import PyCryptoVault, VaultFileManager
 
 def error_handler(window):
@@ -28,7 +28,7 @@ def error_handler(window):
     return handle
 
 def main():
-    protect_memory()
+    session.protect_memory()
     app = QApplication(sys.argv)
     app.setApplicationName("PyCryptoVault")
     app.setDesktopFileName("pycryptovault")
