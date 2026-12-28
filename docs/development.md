@@ -30,6 +30,7 @@ flowchart TD
 | [`cipher.py`](../src/cipher.py) | `CryptoManager`, all the cryptography, based on the `cryptography` library |
 | [`passwords.py`](../src/passwords.py) | `generate_password`, the random password generator |
 | [`clipboard.py`](../src/clipboard.py) | `Clipboard`, which copies secrets for a few seconds. It is also run as a separate process |
+| [`locking.py`](../src/locking.py) | `data_lock`, which gives access to the local data to one session at a time |
 | [`backup.py`](../src/backup.py) | `BackupManager`, the backup to Google Drive with the official Google libraries |
 
 ### Data model
@@ -81,6 +82,8 @@ Each user has a folder in `VaultFileManager.DATA_PATH`, which by default is `.py
 └── <container id>               One file for each container, with its secrets
 ```
 
+Next to `vaults` there is an empty file called `lock`, used to [coordinate the sessions](#simultaneous-sessions).
+
 `main` and the containers are JSON encrypted with AES-256-GCM. The file starts with the 12-byte nonce, followed by the ciphertext and its tag.
 
 ### Login
@@ -108,6 +111,15 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - Files have permissions `0600` and folders `0700`.
 - A file is written to a temporary copy and then replaced, so an interrupted save keeps the previous version.
 - The file name is the container id and never the name chosen by the user, which could contain `../`.
+
+### Simultaneous sessions
+
+- The same user can have several sessions open. Each operation locks the data, reads the index again, makes the change and releases the lock. Without reading it again, a session would save its old index and the keys of the containers created by the others would be lost.
+- The lock is held for milliseconds, and never while waiting for the user or the network. After 5 seconds without getting it, the operation is canceled with an error.
+- It uses `flock`, so the system releases it if the program ends unexpectedly. It may not work in network folders, or in folders synchronized between computers.
+- There is one lock for all the users, outside of `vaults`, because restoring a backup replaces that whole folder.
+- When restoring, the data is compared again after the confirmation. If another session has changed it meanwhile, nothing is restored.
+- When deleting a container, the index is saved before deleting the file, so it never points to a missing file.
 
 ### Client
 
