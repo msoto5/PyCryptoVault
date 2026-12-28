@@ -1,5 +1,6 @@
 import pytest
 
+import watch
 from vault_app import VaultFileManager
 
 
@@ -10,3 +11,9 @@ def vaults_dir(tmp_path, monkeypatch):
     path.mkdir()
     monkeypatch.setattr(VaultFileManager, "DATA_PATH", str(path))
     return path
+
+
+@pytest.fixture(autouse=True)
+def unlocked_screen(monkeypatch):
+    """The tests do not depend on the screen of whoever runs them."""
+    monkeypatch.setattr(watch, "is_screen_locked", lambda: False)
