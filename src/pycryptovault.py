@@ -3,29 +3,20 @@ import curses
 import signal
 import sys
 import time
-import os
 import unicodedata
 from contextlib import suppress
 from getpass import getpass
 import logging
-from backup import BackupError, CREDENTIALS_PATH
+import session
+from backup import BackupError
 from clipboard import MAX_SECONDS, Clipboard, ClipboardError
 from locking import VaultBusyError
-from models import (ContainerNotFoundError, InvalidContainerNameError,
-                    InvalidSecretNameError, SecretNotFoundError)
 from passwords import (CHARACTER_SETS, DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH,
-                       PasswordOptionsError, generate_password)
+                       generate_password)
+from session import (MAX_LOGIN_ATTEMPTS, SESSION_TIMEOUT, USER_ERRORS,
+                     check_secret_name)
 from vault_app import (PyCryptoVault, AuthSystem, AuthException,
                        FileCorruptedException, UserDeletedError)
-
-SESSION_TIMEOUT = 300   # Seconds without activity
-MAX_LOGIN_ATTEMPTS = 3
-
-# Errors that are explained to the user without ending the program
-USER_ERRORS = (ContainerNotFoundError, InvalidContainerNameError,
-               InvalidSecretNameError, SecretNotFoundError,
-               PasswordOptionsError, FileCorruptedException, UserDeletedError,
-               VaultBusyError)
 
 class SessionTimeout(Exception):
     """Raised when the user has been inactive for too long."""
@@ -51,8 +42,7 @@ def session_input(prompt):
         signal.signal(signal.SIGALRM, previous)
 
 def delete_credentials():
-    if os.path.exists(CREDENTIALS_PATH):
-        os.remove(CREDENTIALS_PATH)
+    if session.delete_credentials():
         print("Credentials file deleted.")
 
 def parse_args():
@@ -576,9 +566,7 @@ def add_secret(vault: PyCryptoVault, search):
         print("Operation canceled. No secret has been added.")
 
 def generate_secret(vault: PyCryptoVault, search, name, length, sets):
-    # Control characters could alter the terminal with show-container --print
-    if not name.strip() or not name.isprintable():
-        raise InvalidSecretNameError()
+    check_secret_name(name)
     container = vault.add_secret_search(search, name,
                                         generate_password(length, sets))
     print(f"Secret with a random password added to container "

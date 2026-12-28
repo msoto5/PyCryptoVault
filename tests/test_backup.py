@@ -80,7 +80,6 @@ def google_files(tmp_path, monkeypatch):
     """Tests never use the Google files of whoever runs them."""
     monkeypatch.setattr(backup, "CLIENT_SECRETS_PATH", str(tmp_path / "client.json"))
     monkeypatch.setattr(backup, "CREDENTIALS_PATH", str(tmp_path / "credentials.json"))
-    monkeypatch.setattr(pycryptovault, "CREDENTIALS_PATH", str(tmp_path / "credentials.json"))
     return tmp_path
 
 

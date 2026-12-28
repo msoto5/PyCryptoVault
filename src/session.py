@@ -1,0 +1,39 @@
+"""Rules of a session that are the same for every client."""
+import os
+
+import backup
+from locking import VaultBusyError
+from models import (ContainerNotFoundError, InvalidContainerNameError,
+                    InvalidSecretNameError, SecretNotFoundError)
+from passwords import PasswordOptionsError
+from vault_app import FileCorruptedException, UserDeletedError
+
+SESSION_TIMEOUT = 300   # Seconds without activity
+MAX_LOGIN_ATTEMPTS = 3
+
+# Errors that are explained to the user without ending the program
+USER_ERRORS = (ContainerNotFoundError, InvalidContainerNameError,
+               InvalidSecretNameError, SecretNotFoundError,
+               PasswordOptionsError, FileCorruptedException, UserDeletedError,
+               VaultBusyError)
+
+def delete_credentials():
+    """Forgets the access to Google Drive.
+
+    Returns:
+        bool: Whether there was a file to delete.
+    """
+    try:
+        os.remove(backup.CREDENTIALS_PATH)
+    except FileNotFoundError:
+        return False
+    return True
+
+def check_secret_name(name):
+    """
+    Raises:
+        InvalidSecretNameError: If the name is empty or has control characters,
+            which could alter the terminal when printing it.
+    """
+    if not name.strip() or not name.isprintable():
+        raise InvalidSecretNameError()
