@@ -40,9 +40,20 @@ Up/Down: select  Enter: show/hide  e: edit  d: delete  q: exit
 
 ## Installation
 
-PyCryptoVault needs Python 3.13 or later on Linux. It uses `curses` and Unix signals, so on Windows it needs WSL.
+### AppImage
 
-Download the latest [release](https://github.com/msoto5/PyCryptoVault/releases), or clone the repository to have the last changes:
+A single file for 64-bit Linux (x86-64), with everything that it needs. It has been tested on Ubuntu 22.04 and 26.04, Debian 12 and Fedora 43. Download the `.AppImage` file of the latest [release](https://github.com/msoto5/PyCryptoVault/releases/latest), and from its folder:
+
+```bash
+chmod +x PyCryptoVault-*.AppImage
+./PyCryptoVault-*.AppImage --install      # Optional: adds it to the applications menu
+```
+
+Without `--install`, open the file to use the window. The manual explains [how to use it in the terminal, update it and check the download](docs/user-manual.md#appimage).
+
+### From the source code
+
+It needs Python 3.13 or later on Linux. PyCryptoVault uses `curses` and Unix signals, so on Windows it needs WSL. Clone the repository, or download the source code of a [release](https://github.com/msoto5/PyCryptoVault/releases):
 
 ```bash
 git clone https://github.com/msoto5/PyCryptoVault.git
@@ -66,7 +77,7 @@ python -m pip install -r requirements.txt
 
 ## Usage
 
-Both clients use the same users and data, which is in `~/.local/share/pycryptovault`, and can be open at the same time. Run them from the `src` folder, with the virtual environment activated.
+Both clients use the same users and data, which is in `~/.local/share/pycryptovault`, and can be open at the same time. If you installed the source code, run them from the `src` folder, with the virtual environment activated. With the AppImage, open it from the menu, and in the terminal write `pycryptovault` instead of `python pycryptovault.py`.
 
 ### Window
 
@@ -150,4 +161,4 @@ The tests do not need a Google account and never use the network or your real da
 
 ## License
 
-[MIT](LICENSE). The icons of the window are from [Lucide](https://lucide.dev), with its [own license](src/gui/icons/LICENSE).
+[MIT](LICENSE). The icons of the window are from [Lucide](https://lucide.dev), with its [own license](src/gui/icons/LICENSE). The AppImage also includes [other software](packaging/THIRD_PARTY.md).

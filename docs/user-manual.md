@@ -1,6 +1,6 @@
 # User manual
 
-Install PyCryptoVault as explained in the [README](../README.md#installation), activate the virtual environment and go to the `src` folder. PyCryptoVault has a [window](#graphical-interface), and can also be used in the terminal in two ways:
+Install PyCryptoVault as explained in the [README](../README.md#installation). This manual uses the commands of the source code: activate the virtual environment and go to the `src` folder. With the AppImage, see [its section](#appimage). PyCryptoVault has a [window](#graphical-interface), and can also be used in the terminal in two ways:
 
 ```bash
 python pycryptovault.py                       # Interactive menu
@@ -8,6 +8,25 @@ python pycryptovault.py -u alice <command>    # A single command
 ```
 
 If `-u` is not given, commands ask for the username. All of them ask for the password, which is not shown while typing.
+
+## AppImage
+
+The AppImage has the window and the terminal client. After `--install`, the command is `pycryptovault`. Without installing it, use the name of the file:
+
+```bash
+pycryptovault                        # Window
+pycryptovault --terminal             # Interactive menu
+pycryptovault -u alice <command>     # The same commands as python pycryptovault.py
+pycryptovault --version
+```
+
+`--install` does not need `sudo`: it copies the file to `~/.local/bin`, and adds an entry to the applications menu. You can delete the downloaded file afterwards. If the terminal does not find `pycryptovault`, log out and in again, because some systems only use that folder if it already existed.
+
+- **To update**, close PyCryptoVault, download the new file and run it with `--install`. It does not update itself, and the libraries inside it only change with a new version, so follow the [releases](https://github.com/msoto5/PyCryptoVault/releases).
+- **To remove it**, run `pycryptovault --uninstall`. [Your data](#where-your-data-is) is kept.
+- **To check the download**, save `SHA256SUMS` from the release in the same folder and run `sha256sum --check --ignore-missing SHA256SUMS`.
+
+If it says that it cannot be mounted, FUSE is missing or not allowed. Install it (`sudo apt install fuse3` on Debian and Ubuntu), or run the file with `--appimage-extract-and-run`. It also happens in the terminal of programs installed as a snap, such as VS Code: use the one of the system.
 
 ## Commands
 
@@ -90,7 +109,7 @@ This way the secrets do not stay in the terminal history. `show-container <searc
 
 ### Clipboard
 
-Copying secrets is optional and turned off by default. To use it, install `xclip` (`sudo apt install xclip` on Debian and Ubuntu) and add `--clipboard` before the command, or without a command to use the menu:
+Copying secrets is optional and turned off by default. To use it, install `xclip` (`sudo apt install xclip` on Debian and Ubuntu; the AppImage includes it) and add `--clipboard` before the command, or without a command to use the menu:
 
 ```bash
 python pycryptovault.py --clipboard
@@ -109,7 +128,7 @@ It works on X11 and on GNOME with Wayland. Other Wayland desktops have not been 
 
 ## Graphical interface
 
-Install its requirements, in the same virtual environment, and open it from the `src` folder:
+With the AppImage, open it from the applications menu. With the source code, install its requirements, in the same virtual environment, and open it from the `src` folder:
 
 ```bash
 python -m pip install -r requirements-gui.txt
@@ -184,7 +203,7 @@ It is outside the folder of the program, so you can update or delete the program
 
 ## Updating
 
-Close PyCryptoVault before updating. If you cloned the repository, run this from the project folder, with the virtual environment activated:
+Close PyCryptoVault before updating. For the AppImage, see [its section](#appimage). If you cloned the repository, run this from the project folder, with the virtual environment activated:
 
 ```bash
 git pull
@@ -200,6 +219,14 @@ Version 1.0 kept the data inside its own folder. The first time you open a later
 ```bash
 cp -a old-folder/.pycryptovault new-folder/
 cp -a old-folder/src/client_secrets.json new-folder/src/     # Only if you use Google Drive
+```
+
+The AppImage cannot find it either. To use it, copy the data to its new place, only if there is not a `vaults` folder there yet:
+
+```bash
+mkdir -p -m 700 ~/.local/share/pycryptovault
+cp -a -n old-folder/.pycryptovault/vaults ~/.local/share/pycryptovault/
+cp -a -n old-folder/src/client_secrets.json ~/.local/share/pycryptovault/     # Only if you use Google Drive
 ```
 
 Check that you can open your secrets before deleting the old folder.

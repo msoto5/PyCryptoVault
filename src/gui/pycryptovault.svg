@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Padlock -->
+  <path d="M58 122V80a46 46 0 0 1 92 0v42" fill="none" stroke="#a7b4c0" stroke-width="24"/>
+  <rect x="14" y="106" width="180" height="134" rx="22" fill="#ffb52e"/>
+  <path d="M14 206h180v12a22 22 0 0 1-22 22H36a22 22 0 0 1-22-22z" fill="#f08f1c"/>
+  <!-- Key -->
+  <path transform="rotate(20 192 146)" fill-rule="evenodd" fill="#5b7186" d="M192 48a42 42 0 0 1 14 81.600V218l-14 15-14-15v-8h-24v-20h24v-14h-24v-20h24v-26.400A42 42 0 0 1 192 48zm0 22a16 16 0 1 0 0 32 16 16 0 0 0 0-32z"/>
+</svg>

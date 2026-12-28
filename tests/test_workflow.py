@@ -21,8 +21,9 @@ def test_only_the_release_job_can_write():
         assert jobs.count(": write") == (path.name == "release.yml"), path.name
 
 
-def test_a_release_needs_the_tests():
+def test_a_release_needs_the_tests_and_the_appimage():
     jobs = (WORKFLOWS / "release.yml").read_text().partition("\njobs:\n")[2]
     tests, _, release = jobs.partition("\n  release:\n")
-    assert "uses: ./.github/workflows/tests.yml" in tests
-    assert release.startswith("    needs: tests\n")
+    assert "  tests:\n    uses: ./.github/workflows/tests.yml\n" in tests
+    assert "  appimage:\n    needs: version\n    uses: ./.github/workflows/appimage.yml\n" in tests
+    assert release.startswith("    needs: [tests, appimage]\n")

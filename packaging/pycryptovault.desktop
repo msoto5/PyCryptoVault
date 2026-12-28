@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=PyCryptoVault
+GenericName=Password manager
+Comment=Keep passwords and other secrets encrypted
+Exec=pycryptovault
+Icon=pycryptovault
+Terminal=false
+Categories=Utility;Qt;
+Keywords=password;secret;vault;
+StartupWMClass=pycryptovault

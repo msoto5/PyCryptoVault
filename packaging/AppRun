@@ -1,0 +1,7 @@
+#!/bin/sh
+# First program that runs when the AppImage is opened
+
+# The xclip of the system goes first, because the system updates it
+export PATH="$PATH:$APPDIR/xclip"
+# -s and -E: the Python packages and variables of the user are not used
+exec "$APPDIR/python/bin/python3.13" -s -E "$APPDIR/src/appimage.py" "$@"
