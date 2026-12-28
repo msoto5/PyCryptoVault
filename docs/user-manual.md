@@ -155,6 +155,8 @@ The access is saved in `src/credentials.json`. The menu and the window delete it
 
 The backup is a single file called `pycryptovault-backup.zip`, with the encrypted data of **all** the users of the computer. Each backup replaces the previous one. If there is one, PyCryptoVault shows its date and asks before replacing it. Check that it is not from another computer with data that you do not have in this one. If you use `backup-to-google-drive` in a script, add `--yes`.
 
+If a file of a user is missing, the backup is not made, because it could not be restored: the error says which file it is. The same happens if there are other files in the data folder, or if the backup is larger than 100 MB.
+
 If the local data is different, PyCryptoVault asks before replacing the data of **all** the local users. After restoring you must log in again, with the password you had when the backup was made.
 
 On a new computer, use the `load-backup-from-google-drive` command: if there is no local data, it does not ask for a PyCryptoVault user.

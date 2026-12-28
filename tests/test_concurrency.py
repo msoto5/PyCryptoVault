@@ -213,7 +213,9 @@ def test_lock_file_is_private_and_not_in_the_backup(sessions, vaults_dir):
 def test_data_changed_while_confirming_a_restore_is_kept(vaults_dir, monkeypatch):
     shutil.copytree(FIXTURES / USER, vaults_dir / USER)
     manager = BackupManager(str(vaults_dir))
-    backup = manager._pack({"other/main": b"data"})
+    backup = manager._pack({
+        f"other/{name}": b"data"
+        for name in ("key", "main", ".keys/other_salt", ".keys/other_private_key")})
 
     class Request:
         def execute(self, **kwargs):
@@ -225,7 +227,7 @@ def test_data_changed_while_confirming_a_restore_is_kept(vaults_dir, monkeypatch
 
     manager.drive = Drive()
     monkeypatch.setattr(manager, "_find_backup",
-                        lambda: {"id": "1", "modifiedTime": "today"})
+                        lambda: {"id": "1", "modifiedTime": "today", "size": "1"})
     vault = login()
 
     def confirm(date):

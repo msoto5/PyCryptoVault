@@ -7,6 +7,7 @@ import tempfile
 import threading
 import webbrowser
 import zipfile
+import zlib
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from urllib.parse import urlparse
@@ -30,6 +31,7 @@ CREDENTIALS_PATH = os.path.join(_SRC_DIR, "credentials.json")
 # Only gives access to the files created by this application
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 LOGIN_TIMEOUT = 300     # Seconds to accept the access in the browser
+MAX_BACKUP_SIZE = 100 * 2 ** 20     # It is read in memory. Vaults are much smaller
 RETRIES = 3
 
 # At INFO level this library prints the authorization code received from Google
@@ -210,7 +212,7 @@ class BackupManager:
             found = self.drive.files().list(
                 q=f"name = '{self.BACKUP_NAME}' and trashed = false",
                 orderBy="modifiedTime desc", pageSize=1,
-                fields="files(id, modifiedTime)"
+                fields="files(id, modifiedTime, size)"
             ).execute(num_retries=RETRIES)["files"]
         return found[0] if found else None
 
@@ -229,12 +231,18 @@ class BackupManager:
         files = self._read_local_files()
         if not files:
             raise BackupError("There is no local data to back up.")
+        if problem := self._find_problem(files):
+            raise BackupError("The local data has not been uploaded, because it "
+                              f"could not be restored: {problem}.")
+        content = self._pack(files)
+        if len(content) > MAX_BACKUP_SIZE:
+            raise BackupError("The local data is too large to back it up.")
 
         previous = self.find_backup()
         if previous != replaces:
             raise BackupError("The backup in Google Drive has changed meanwhile. "
                               "Nothing has been uploaded. Try again.")
-        media = MediaIoBaseUpload(io.BytesIO(self._pack(files)),
+        media = MediaIoBaseUpload(io.BytesIO(content),
                                   mimetype="application/zip", resumable=True)
         with _explain_errors():
             if previous:
@@ -271,6 +279,8 @@ class BackupManager:
         backup = self._find_backup()
         if not backup:
             raise BackupError("No backup found on Google Drive.")
+        if int(backup.get("size", 0)) > MAX_BACKUP_SIZE:
+            raise BackupError("The backup is too large to be valid.")
         with _explain_errors():
             content = self.drive.files().get_media(
                 fileId=backup["id"]).execute(num_retries=RETRIES)
@@ -323,17 +333,53 @@ class BackupManager:
 
     @classmethod
     def _unpack(cls, content: bytes) -> dict[str, bytes]:
+        """Returns the files, if they can be safely used to replace the data.
+
+        Someone with access to the Google account can change the backup, so it
+        is checked before reading it, and nothing unexpected is accepted.
+        """
         try:
             with zipfile.ZipFile(io.BytesIO(content)) as zip_file:
-                files = {name: zip_file.read(name)
-                         for name in zip_file.namelist()}
+                entries = zip_file.infolist()
+                # _pack does not compress, so nothing can be larger than the zip
+                if (any(e.compress_type != zipfile.ZIP_STORED for e in entries)
+                        or sum(e.file_size for e in entries) > len(content)
+                        or len({e.filename for e in entries}) != len(entries)):
+                    raise BackupError("The backup was not created by PyCryptoVault.")
+                files = {e.filename: zip_file.read(e) for e in entries}
         except (zipfile.BadZipFile, NotImplementedError, RuntimeError,
-                EOFError) as e:
+                EOFError, ValueError, zlib.error) as e:
             raise BackupError(f"The backup is damaged: {e}") from e
 
-        if not files or not all(map(cls._is_valid_name, files)):
-            raise BackupError("The backup does not contain valid PyCryptoVault data.")
+        files = cls._without_unfinished(files)
+        if problem := cls._find_problem(files) if files else "it is empty":
+            raise BackupError("The backup does not contain valid PyCryptoVault "
+                              f"data: {problem}.")
         return files
+
+    @classmethod
+    def _find_problem(cls, files) -> str | None:
+        """Explains why these files are not the data of some users that can log
+        in, or returns None if they are."""
+        for name in files:
+            if not cls._is_valid_name(name):
+                return f"unexpected file {name!r}"
+        for user in {name.split("/")[0] for name in files}:
+            for name in ("key", "main", f".keys/{user}_salt",
+                         f".keys/{user}_private_key"):
+                if f"{user}/{name}" not in files:
+                    return f"the user {user!r} does not have the file {name!r}"
+        return None
+
+    @staticmethod
+    def _without_unfinished(files: dict[str, bytes]) -> dict[str, bytes]:
+        """Ignores the users that only have the folder .keys. They were left by
+        an interrupted registration of a previous version."""
+        unfinished = ({name.split("/")[0] for name in files}
+                      - {name.split("/")[0] for name in files
+                         if "/.keys/" not in name})
+        return {name: data for name, data in files.items()
+                if name.split("/")[0] not in unfinished}
 
     @staticmethod
     def _is_valid_name(name: str) -> bool:
@@ -364,7 +410,7 @@ class BackupManager:
                 relative = os.path.relpath(path, self.data_dir)
                 with open(path, "rb") as f:
                     files[relative.replace(os.sep, "/")] = f.read()
-        return files
+        return self._without_unfinished(files)
 
     def _replace_local_files(self, files: dict[str, bytes]):
         """Writes the new data in another folder and then swaps them, so the

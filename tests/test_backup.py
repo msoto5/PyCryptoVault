@@ -5,7 +5,9 @@ import re
 import socket
 import stat
 import threading
+import tracemalloc
 import urllib.request
+import warnings
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -116,11 +118,11 @@ def snapshot(folder):
             for p in folder.rglob("*") if p.is_file()}
 
 
-def make_zip(names):
+def make_zip(names, data=b"datos", compression=zipfile.ZIP_STORED):
     content = io.BytesIO()
-    with zipfile.ZipFile(content, "w") as zip_file:
+    with zipfile.ZipFile(content, "w", compression) as zip_file:
         for name in names:
-            zip_file.writestr(name, b"datos")
+            zip_file.writestr(name, data)
     return content.getvalue()
 
 
@@ -246,6 +248,112 @@ def test_invalid_backup_keeps_local_data(vault, drive, vaults_dir, content):
     with pytest.raises(BackupError):
         vault.load_backup_from_google_drive(lambda date: True)
     assert snapshot(vaults_dir.parent) == before
+
+
+LOGIN_FILES = [f"{USER}/key", f"{USER}/main", f"{USER}/.keys/{USER}_salt",
+               f"{USER}/.keys/{USER}_private_key"]
+
+
+def damaged(data, position):
+    return data[:position] + bytes([data[position] ^ 0xff]) + data[position + 1:]
+
+
+def duplicated():
+    content = io.BytesIO()
+    with warnings.catch_warnings(), zipfile.ZipFile(content, "w") as zip_file:
+        warnings.simplefilter("ignore")
+        for name in [*LOGIN_FILES, LOGIN_FILES[0]]:
+            zip_file.writestr(name, b"datos")
+    return content.getvalue()
+
+
+def overlapped():
+    """Many names for the same bytes, so that it is larger than its file."""
+    content = make_zip([*LOGIN_FILES, f"{USER}/{'a' * 36}"], b"x" * 10000)
+    directory = content.index(b"PK\x01\x02")
+    first, second = (content.index(b"PK\x01\x02", directory + i) for i in (0, 1))
+    extra = b""
+    for i in range(20):
+        extra += content[first:second].replace(b"/key", f"/k{i:02}".encode())
+    end = content.index(b"PK\x05\x06")
+    count, size = 25, end - directory + len(extra)
+    return (content[:end] + extra + b"PK\x05\x06\0\0\0\0"
+            + count.to_bytes(2, "little") * 2 + size.to_bytes(4, "little")
+            + directory.to_bytes(4, "little") + b"\0\0")
+
+
+@pytest.mark.parametrize("content", [
+    make_zip(LOGIN_FILES, b"\0" * 10 ** 6, zipfile.ZIP_DEFLATED),
+    make_zip(LOGIN_FILES, b"datos", zipfile.ZIP_BZIP2),
+    damaged(make_zip(LOGIN_FILES, b"abc" * 100, zipfile.ZIP_DEFLATED), 44),
+    damaged(make_zip(LOGIN_FILES), 50),
+    duplicated(),
+    overlapped(),
+    *[make_zip([n for n in LOGIN_FILES if n != name]) for name in LOGIN_FILES],
+    make_zip([*LOGIN_FILES, "other/main"]),
+    make_zip([f"{USER}/.keys/{USER}_salt"]),
+], ids=["zeros", "bzip2", "damaged deflate", "damaged", "duplicated", "overlapped",
+        *["without " + name.rsplit("/")[-1] for name in LOGIN_FILES],
+        "another user", "only keys"])
+def test_unsafe_or_incomplete_backup_keeps_local_data(
+        vault, drive, vaults_dir, content):
+    drive.files["id"] = content
+    before = snapshot(vaults_dir.parent)
+    with pytest.raises(BackupError):
+        vault.load_backup_from_google_drive(lambda date: True)
+    assert snapshot(vaults_dir.parent) == before
+
+
+def test_compressed_backup_is_rejected_without_reading_it():
+    content = make_zip(LOGIN_FILES, b"\0" * 5 * 10 ** 7, zipfile.ZIP_DEFLATED)
+    tracemalloc.start()
+    try:
+        with pytest.raises(BackupError):
+            BackupManager._unpack(content)
+        assert tracemalloc.get_traced_memory()[1] < 10 ** 6
+    finally:
+        tracemalloc.stop()
+
+
+def test_too_large_backup_is_not_downloaded(vault, drive, monkeypatch):
+    vault.upload_backup()
+    vault.create_container("nuevo")
+    drive.sizes = dict.fromkeys(drive.files, backup.MAX_BACKUP_SIZE + 1)
+    drive.files = dict.fromkeys(drive.files, b"")   # Another error if it is downloaded
+    with pytest.raises(BackupError, match="too large"):
+        vault.load_backup_from_google_drive(no_confirm)
+
+
+def test_backup_that_could_not_be_restored_is_not_uploaded(
+        vault, drive, vaults_dir, monkeypatch):
+    vault.upload_backup()
+    before = dict(drive.files)
+    key = vaults_dir / USER / "key"
+    content = key.read_bytes()
+    key.unlink()
+    with pytest.raises(BackupError, match="'test_user'.*key"):
+        vault.backup_to_google_drive(lambda date: True)
+    key.write_bytes(content)
+    monkeypatch.setattr(backup, "MAX_BACKUP_SIZE", 1000)
+    with pytest.raises(BackupError, match="too large"):
+        vault.backup_to_google_drive(lambda date: True)
+    assert drive.files == before
+
+
+def test_unfinished_registrations_are_not_data(vault, drive, vaults_dir):
+    """Previous versions could leave a folder with only some of the keys, also
+    inside a backup. It must not prevent using the data of the others."""
+    keys = vaults_dir / "ana" / ".keys"
+    keys.mkdir(parents=True)
+    (keys / "ana_salt").write_bytes(b"x" * 16)
+    files = {**BackupManager(str(vaults_dir))._walk_local_files(),
+             "ana/.keys/ana_salt": b"x" * 16}
+    drive.files["id"] = BackupManager._pack(files)
+    vault.create_container("nuevo")
+    assert vault.load_backup_from_google_drive(lambda date: True) == "restored"
+    assert [p.name for p in vaults_dir.iterdir()] == [USER]
+    vault.login(USER, PASSWORD)
+    assert [c.name for c in vault.list_containers()] == ["correo"]
 
 
 def test_failed_swap_recovers_local_data(vault, drive, vaults_dir, monkeypatch):
