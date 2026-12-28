@@ -1,4 +1,4 @@
-# PyCryptoVault
+# PyCryptoVault :closed_lock_with_key:
 
 [![Tests](https://github.com/msoto5/PyCryptoVault/actions/workflows/tests.yml/badge.svg)](https://github.com/msoto5/PyCryptoVault/actions/workflows/tests.yml)
 
@@ -7,7 +7,9 @@ PyCryptoVault is a command-line vault for passwords and other secrets, written i
 It started as a lab project for the Cybersecurity course at Universidad Autónoma de Madrid (UAM) in 2025, and was later updated with authenticated encryption, safer file handling and automated tests.
 
 > [!WARNING]
-> This is an educational project and has not been audited. Do not use it as your only password manager.
+> This is an educational project. It has only been audited by an LLM. Do not use it as your only password manager.
+
+##### Example of a container with three secrets
 
 ```text
 Container 'web'
