@@ -6,6 +6,7 @@
 flowchart TD
     User([Terminal]) <--> Client["pycryptovault.py<br/>menu, commands and screens"]
     Client --> PyCryptoVault
+    Client --> Session["session.py"]
     Client --> Passwords["passwords.py"]
     Client --> Clipboard["clipboard.py"]
     subgraph app [vault_app.py]
@@ -25,6 +26,7 @@ flowchart TD
 | File | Contents |
 | --- | --- |
 | [`pycryptovault.py`](../src/pycryptovault.py) | The client: menu, commands and `curses` screens. It only uses the application through the `PyCryptoVault` class |
+| [`session.py`](../src/session.py) | The rules that are the same for every client: inactivity time, login attempts, errors explained to the user and deletion of the Google Drive access |
 | [`vault_app.py`](../src/vault_app.py) | `PyCryptoVault`, the interface for clients; `AuthSystem`, registration and login; `VaultFileManager`, reading and writing files; `User`, the keys of the current user |
 | [`models.py`](../src/models.py) | `Secret`, `ContainerInfo` and `ContainerManager`, the index of containers |
 | [`cipher.py`](../src/cipher.py) | `CryptoManager`, all the cryptography, based on the `cryptography` library |
