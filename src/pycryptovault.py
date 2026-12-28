@@ -14,7 +14,7 @@ from locking import VaultBusyError
 from passwords import (CHARACTER_SETS, DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH,
                        generate_password)
 from session import (MAX_LOGIN_ATTEMPTS, SESSION_TIMEOUT, USER_ERRORS,
-                     check_secret_name)
+                     check_secret_name, printable)
 from vault_app import (PyCryptoVault, AuthSystem, AuthException,
                        FileCorruptedException, UserDeletedError)
 
@@ -302,9 +302,7 @@ def text_width(text):
 
 def wrap_text(text, width):
     lines = [""]
-    for char in text:
-        if not char.isprintable():
-            char = char.encode("unicode_escape").decode()
+    for char in map(printable, text):
         if lines[-1] and text_width(lines[-1] + char) > width:
             lines.append("")
         lines[-1] += char
@@ -623,7 +621,7 @@ def register_user(vault: PyCryptoVault, username):
     password = getpass("Password: ")
     is_password_valid = vault.is_password_valid(password, username)
     if not is_password_valid:
-        print("Invalid password. Password requirements")
+        print("Invalid password. Password requirements:")
         for tip in AuthSystem.PASSWORD_TIP_CONTAINS:
             print(f"- {tip}")
         return

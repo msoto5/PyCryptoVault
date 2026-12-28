@@ -105,6 +105,26 @@ Before using it, consider the risks:
 
 It works on X11 and on GNOME with Wayland. Other Wayland desktops have not been tested, and may not see what is copied. It does not work on WSL, because Windows keeps its own copy of the clipboard.
 
+## Graphical interface
+
+> The window is in development. For now it can create users, log in and show the secrets. Use the terminal for everything else.
+
+Install its requirements, in the same virtual environment, and open it from the `src` folder:
+
+```bash
+python -m pip install -r requirements-gui.txt
+cd src
+python pycryptovault_gui.py
+```
+
+The containers are on the left, and the secrets of the selected one on the right. Use **Show**, Enter, Space or a double click to show or hide the selected secret. It is also hidden when you choose another one or minimize the window. On Wayland this can take a few seconds.
+
+- **Refresh** (`F5`) loads the changes made in other sessions, for example in the terminal.
+- After 4 and a half minutes without activity there is a warning, and 30 seconds later the session closes. Press any key or move the mouse to continue.
+- The session also closes when you lock the screen or suspend the computer. It needs `systemd` and a desktop that tells it that the screen is locked, such as GNOME or KDE Plasma.
+- Only one window can be open. If you open it again, the first one is shown. On GNOME, a notification may appear instead of the window.
+- Other programs can take screenshots of the window. PyCryptoVault cannot prevent it.
+
 ## Google Drive
 
 ### Setup
