@@ -178,10 +178,11 @@ class ContainerManager:
         return list(self.containers.values())
     
     def list_container_search(self, search):
-        """Searches for a container by name or ID.
+        """Searches for a container by ID or, if there is none, by name.
 
         Args:
-            search (str): The name or ID of the container to search for.
+            search (str): The ID or name of the container to search for. A name
+                can be the ID of another container, which has priority.
 
         Returns:
             ContainerInfo: The found container information.
@@ -189,4 +190,6 @@ class ContainerManager:
         Raises:
             ContainerNotFoundError: If the container is not found.
         """
+        if search in self.containers:
+            return self.containers[search]
         return self.get_container(self.name_index.get(search, search))

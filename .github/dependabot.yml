@@ -1,7 +1,7 @@
 # Documentation: https://docs.github.com/code-security/dependabot
 version: 2
 updates:
-  - package-ecosystem: "pip"   # Reads requirements.txt
+  - package-ecosystem: "pip"   # Reads the requirements*.txt files
     directory: "/"
     schedule:
       interval: "monthly"
@@ -19,6 +19,9 @@ updates:
       google:
         applies-to: version-updates
         patterns: ["google*", "proto*"]
+      qt:
+        applies-to: version-updates
+        patterns: ["PySide6*", "shiboken6"]
       routine:
         applies-to: version-updates
         patterns: ["*"]

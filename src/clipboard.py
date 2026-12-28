@@ -4,8 +4,10 @@ This file is also run as a separate process, which owns the clipboard and
 clears it on time even if PyCryptoVault is closed.
 """
 import os
+import resource
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -77,17 +79,29 @@ def _now():
     return time.clock_gettime(time.CLOCK_BOOTTIME)  # It counts suspended time
 
 def _hold(data, seconds):
-    """Keeps the data in the clipboard and clears it before the time is over."""
+    """Keeps the data in the clipboard and clears it before the time is over,
+    or at once if this process is asked to end."""
     end = _now() + seconds - CLEAR_MARGIN
-    owner = _own(data, seconds)
-    while _read() != data:
-        if owner.poll() is not None or _now() >= end:
-            owner.terminate()
-            return 1
-        time.sleep(0.05)
-    os.write(sys.stdout.fileno(), READY)
+    stopped = []
+    signal.signal(signal.SIGTERM, lambda *_: stopped.append(True))
 
-    while _now() < end:
+    def is_over():
+        return stopped or _now() >= end
+
+    owner = _own(data, seconds)
+    copied = False
+    while not copied and not is_over():
+        if _read() == data:
+            copied = True
+        elif owner.poll() is not None:
+            return 1
+        else:
+            time.sleep(0.05)
+    if copied:
+        with suppress(BrokenPipeError):     # PyCryptoVault may have ended
+            os.write(sys.stdout.fileno(), READY)
+
+    while not is_over():
         time.sleep(0.1)
 
     # A clipboard manager may have taken the text, so it is not enough to stop
@@ -100,7 +114,11 @@ def _hold(data, seconds):
     if owner.poll() is None:
         owner.terminate()
         owner.wait()
-    return 0
+    return 0 if copied else 1
 
 if __name__ == "__main__":
+    # See protect_memory in session.py, which this process cannot import
+    maximum = resource.getrlimit(resource.RLIMIT_CORE)[1]
+    limit = 0 if maximum == 0 else 1
+    resource.setrlimit(resource.RLIMIT_CORE, (limit, limit))
     sys.exit(_hold(sys.stdin.buffer.read(), float(sys.argv[1])))
