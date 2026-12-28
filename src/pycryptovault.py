@@ -1,8 +1,8 @@
 import argparse
 import curses
+import math
 import signal
 import sys
-import time
 import unicodedata
 from contextlib import suppress
 from getpass import getpass
@@ -17,15 +17,36 @@ from session import (MAX_LOGIN_ATTEMPTS, SESSION_TIMEOUT, USER_ERRORS,
                      check_secret_name, printable)
 from vault_app import (PyCryptoVault, AuthSystem, AuthException,
                        FileCorruptedException, UserDeletedError)
+from watch import SessionWatch, now
+
+CHECK_SECONDS = 2       # How often it checks if the user has left
 
 class SessionTimeout(Exception):
-    """Raised when the user has been inactive for too long."""
+    """Raised when the user has been inactive for too long or has left."""
 
-    def __init__(self):
-        super().__init__("Session closed due to inactivity.")
+    def __init__(self, reason="due to inactivity"):
+        super().__init__(f"Session closed {reason}.")
 
-def _raise_timeout(signum, frame):
-    raise SessionTimeout()
+watch = SessionWatch()
+
+def check_session(start, check_screen=True):
+    """Raises SessionTimeout if the session must be closed.
+
+    Args:
+        start: Time when it began to wait for the user.
+        check_screen: Whether to ask the system if the screen is locked, which
+            takes some milliseconds.
+    """
+    if watch.was_suspended():
+        raise SessionTimeout("because the computer was suspended")
+    if now() - start >= SESSION_TIMEOUT:
+        raise SessionTimeout()
+    if check_screen and watch.was_locked():
+        raise SessionTimeout("because the screen was locked")
+
+def next_check(start):
+    """Seconds until the session has to be checked again."""
+    return max(min(CHECK_SECONDS, start + SESSION_TIMEOUT - now()), 0.01)
 
 def session_input(prompt):
     """Like input(), but raises SessionTimeout if the user does not answer.
@@ -33,13 +54,21 @@ def session_input(prompt):
     The alarm is only active while waiting for the user, so it can never
     interrupt an operation that is writing files.
     """
-    previous = signal.signal(signal.SIGALRM, _raise_timeout)
-    signal.setitimer(signal.ITIMER_REAL, SESSION_TIMEOUT)
+    start = now()
+
+    def check(signum, frame):
+        check_session(start)
+        signal.setitimer(signal.ITIMER_REAL, next_check(start))
+
+    previous = signal.signal(signal.SIGALRM, check)
+    signal.setitimer(signal.ITIMER_REAL, next_check(start))
     try:
-        return input(prompt)
+        answer = input(prompt)
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
+    check_session(start, check_screen=False)    # It may have just woken up
+    return answer
 
 def delete_credentials():
     if session.delete_credentials():
@@ -321,14 +350,17 @@ def curses_set_cursor(visible):
 
 def curses_read_key(window):
     """Reads a key, raising SessionTimeout if the user does not press any."""
-    start = time.monotonic()
-    window.timeout(int(SESSION_TIMEOUT * 1000))
+    start = now()
     while True:
+        window.timeout(math.ceil(next_check(start) * 1000))
         try:
-            return window.get_wch()
+            key = window.get_wch()
         except curses.error:
-            if time.monotonic() - start >= SESSION_TIMEOUT:
-                raise SessionTimeout() from None
+            key = None
+        # If there is a key, it may have just woken up
+        check_session(start, check_screen=key is None)
+        if key is not None:
+            return key
 
 def curses_get_input(window, prompt, y, x, text="", generate=None):
     """Reads a line, which can start with some text.
@@ -690,6 +722,7 @@ def run_pycryptovault(args, clipboard=None):
         return
 
     try:
+        watch.start()
         execute_command(args, vault, clipboard)
     except USER_ERRORS + (SessionTimeout,) as e:
         print("Error:", e)
@@ -743,6 +776,7 @@ def menu_start(vault: PyCryptoVault, clipboard=None):
         menu_user(vault, clipboard)
 
 def menu_user(vault: PyCryptoVault, clipboard=None):
+    watch.start()
     try:
         while True:
             print("\n--- User Menu ---")

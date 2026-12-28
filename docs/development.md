@@ -37,6 +37,7 @@ flowchart TD
 | [`passwords.py`](../src/passwords.py) | `generate_password`, the random password generator |
 | [`clipboard.py`](../src/clipboard.py) | `Clipboard`, which copies secrets for a few seconds. It is also run as a separate process |
 | [`locking.py`](../src/locking.py) | `data_lock`, which gives access to the local data to one session at a time |
+| [`watch.py`](../src/watch.py) | `SessionWatch`, which notices if the computer has been locked or suspended |
 | [`backup.py`](../src/backup.py) | `BackupManager`, the backup to Google Drive with the official Google libraries |
 
 ### Data model
@@ -132,6 +133,7 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - Secrets are written, viewed and edited in a `curses` screen that is wiped when closed, so they do not stay in the terminal history. Only the selected secret can be revealed. An external editor would write the secret to a temporary file.
 - Random passwords use the `secrets` module and go straight into the secret, without being shown. A password without all the selected types of characters is discarded whole, instead of forcing a character in some position, so that all the valid ones are equally likely.
 - The menu closes after 3 failed logins, and sessions after 5 minutes without activity. The timer only runs while waiting for the user, so it never interrupts a save.
+- While waiting for the user, it checks every 2 seconds if the computer has been suspended, by comparing two clocks, or locked, by asking `systemd-logind` with `busctl`. The first answer after waking up is not used. It does not delay the suspension, so the keys may be saved to the disk when hibernating: encrypt the disk to avoid it.
 - The limit of 3 attempts does not stop someone who has copied the files. PBKDF2 and a good password do.
 - Secrets are edited and deleted by comparing their content, not their position. If another session has changed the container, the wrong secret is not modified.
 

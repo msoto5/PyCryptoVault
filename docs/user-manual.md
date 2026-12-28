@@ -32,7 +32,7 @@ If `-u` is not given, commands ask for the username. All of them ask for the pas
 - The username can contain letters, numbers, `_` and `-`, and cannot start with a number.
 - The password needs at least 10 characters, with a lowercase letter, an uppercase letter, a digit and a special character. It cannot contain the username.
 - **The password cannot be recovered.** If you forget it, the secrets are lost.
-- In the menu, the session closes after 5 minutes without activity. The program closes after 3 failed logins.
+- In the menu, the session closes after 5 minutes without activity, or when the screen is locked or the computer is suspended. The screen lock is only noticed with `systemd` and a desktop that tells it, such as GNOME or KDE Plasma. The program closes after 3 failed logins.
 - To leave, use **Logout** to return to the start menu, or **Logout and exit**. `Ctrl+C` also exits safely.
 
 ### Several sessions at the same time

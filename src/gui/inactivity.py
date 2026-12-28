@@ -1,17 +1,15 @@
 import math
-import time
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Signal
 from PySide6.QtGui import QCursor
+
+from watch import now as _now
 
 WARNING_SECONDS = 30
 
 ACTIVITY = (QEvent.Type.KeyPress, QEvent.Type.InputMethod,
             QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove,
             QEvent.Type.Wheel, QEvent.Type.TouchBegin)
-
-def _now():
-    return time.clock_gettime(time.CLOCK_BOOTTIME)  # It counts suspended time
 
 class InactivityMonitor(QObject):
     """Notices when the user does not touch the application."""
