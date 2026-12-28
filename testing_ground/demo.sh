@@ -14,6 +14,7 @@ trap 'rm -rf "$DEMO_DIR"' EXIT
 mkdir "$DEMO_DIR/src"
 cp "$SRC_DIR"/*.py "$DEMO_DIR/src/"
 cd "$DEMO_DIR/src"
+export XDG_DATA_HOME="$DEMO_DIR/data"     # Instead of the folder of the user
 
 # step <title> <pycryptovault arguments> <answers, as expect commands>
 step() {

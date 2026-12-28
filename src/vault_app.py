@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import serialization
 
+import paths
 from cipher import CryptoManager
 from backup import BackupManager, OldDataLeftError
 from locking import data_lock
@@ -49,12 +50,9 @@ class VaultFileManager:
     """Manages file operations for PyCryptoVault.
 
     Attributes:
-        PROJECT_ROOT (str): The root directory of the project.
-        DATA_PATH (str): The path to the PyCryptoVault directory.
+        DATA_PATH (str): The folder with the data of all the users.
     """
-    # Determine the project's root directory
-    PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-    DATA_PATH = os.path.join(PROJECT_ROOT, ".pycryptovault/vaults")
+    DATA_PATH = paths.VAULTS
 
 
     @staticmethod

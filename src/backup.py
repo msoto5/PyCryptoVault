@@ -22,12 +22,11 @@ from googleapiclient.errors import Error as GoogleApiError, HttpError
 from googleapiclient.http import MediaIoBaseUpload
 from oauthlib.oauth2 import OAuth2Error
 
+import paths
 from locking import data_lock
 
-_SRC_DIR = os.path.dirname(os.path.abspath(__file__))
-CLIENT_SECRETS_PATH = os.path.join(_SRC_DIR, "client_secrets.json")
-CREDENTIALS_PATH = os.path.join(_SRC_DIR, "credentials.json")
-
+CLIENT_SECRETS_PATH = paths.CLIENT_SECRETS
+CREDENTIALS_PATH = paths.CREDENTIALS
 # Only gives access to the files created by this application
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 LOGIN_TIMEOUT = 300     # Seconds to accept the access in the browser
@@ -217,6 +216,7 @@ class BackupManager:
     @staticmethod
     def _save_credentials(credentials):
         try:
+            os.makedirs(os.path.dirname(CREDENTIALS_PATH), mode=0o700, exist_ok=True)
             if os.path.exists(CREDENTIALS_PATH):
                 os.remove(CREDENTIALS_PATH)
             # Only the owner can read the file

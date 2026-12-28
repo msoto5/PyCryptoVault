@@ -23,7 +23,7 @@ flowchart TD
     PyCryptoVault --> CryptoManager
     PyCryptoVault --> BackupManager
     VaultFileManager --> CryptoManager["CryptoManager<br/>cipher.py"]
-    VaultFileManager <--> Files[(".pycryptovault/vaults")]
+    VaultFileManager <--> Files[("~/.local/share/pycryptovault/vaults")]
     BackupManager["BackupManager<br/>backup.py"] <--> Files
     BackupManager <--> Drive[(Google Drive)]
 ```
@@ -40,6 +40,8 @@ flowchart TD
 | [`clipboard.py`](../src/clipboard.py) | `Clipboard`, which copies secrets for a few seconds. It is also run as a separate process |
 | [`locking.py`](../src/locking.py) | `data_lock`, which gives access to the local data to one session at a time |
 | [`watch.py`](../src/watch.py) | `SessionWatch`, which notices if the computer has been locked or suspended |
+| [`paths.py`](../src/paths.py) | Where the data is, following the XDG specification |
+| [`migration.py`](../src/migration.py) | `migrate`, which moves the data of version 1.0. Both clients call it before anything else |
 | [`backup.py`](../src/backup.py) | `BackupManager`, the backup to Google Drive with the official Google libraries |
 
 ### Data model
@@ -78,10 +80,10 @@ classDiagram
 
 ## Files on disk
 
-Each user has a folder in `VaultFileManager.DATA_PATH`, which by default is `.pycryptovault/vaults` in the project folder:
+Each user has a folder in `VaultFileManager.DATA_PATH`, which by default is `~/.local/share/pycryptovault/vaults`:
 
 ```text
-.pycryptovault/vaults/<username>/
+~/.local/share/pycryptovault/vaults/<username>/
 ├── .keys/
 │   ├── <username>_salt          Random salt for PBKDF2
 │   ├── <username>_private_key   RSA key, encrypted with the password key
@@ -121,6 +123,14 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - A file is written to a temporary copy and then replaced, so an interrupted save keeps the previous version.
 - A new user is created in another folder and moved at the end, so they are never left half created. A user exists if their folder exists, even if files are missing: registering them again would destroy the keys of their containers. Only a folder that has nothing but `.keys`, left by an interrupted registration of a previous version, is replaced.
 - The file name is the container id and never the name chosen by the user, which could contain `../`.
+
+### Moving the data of version 1.0
+
+- Version 1.0 kept the data inside the project folder, so a new copy of the program did not find it, and deleting the folder deleted the data. Now it is moved to the folder of the user, before the login.
+- In the same disk the folder is renamed, so it is never half moved. Between two disks it is copied, saved and compared, and only then the old one is hidden and deleted. If the program is interrupted, the data is always complete in one of the two places.
+- Data is never merged or replaced. If there is some in both places, only a warning is shown.
+- If it fails, the program does not continue: an empty vault would look like lost data, and a new user could be created in it.
+- Both folders are locked meanwhile, so a session of version 1.0 cannot be writing.
 
 ### Simultaneous sessions
 
@@ -190,7 +200,7 @@ The general limitations are listed in the [README](../README.md#what-it-does-not
 
 ## Tests
 
-The tests are in [`tests/`](../tests) and use a temporary folder instead of the real data. [`tests/fixtures/test_user`](../tests/fixtures/test_user) is a vault created in advance, with a test password, which checks that library updates do not prevent opening existing vaults. If the file format changes on purpose, it must be created again.
+The tests are in [`tests/`](../tests) and use a temporary folder instead of the real data. `conftest.py` changes `XDG_DATA_HOME`, also for other processes, and where the data of version 1.0 is looked for: a test that runs a client from another process has to change `paths.PROJECT_ROOT` too, or it could move the data of whoever runs it. [`tests/fixtures/test_user`](../tests/fixtures/test_user) is a vault created in advance, with a test password, which checks that library updates do not prevent opening existing vaults. If the file format changes on purpose, it must be created again.
 
 The clipboard tests use a virtual screen, never the real clipboard. They need `xclip` and `Xvfb` (`sudo apt install xclip xvfb`), and are skipped without them. GitHub Actions installs both.
 
@@ -214,4 +224,4 @@ git push origin v1.2.3
 - Clipboard on WSL and on more Wayland desktops.
 - Other cloud services, such as OneDrive.
 - Export and import a single container.
-- Choose where the data and the keys are stored.
+- An installable program, with its entry in the applications menu.

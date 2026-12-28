@@ -14,6 +14,7 @@ import session
 from backup import BackupError, OldDataLeftError
 from clipboard import MAX_SECONDS, Clipboard, ClipboardError
 from locking import VaultBusyError
+from migration import MigrationError, migrate
 from passwords import (CHARACTER_SETS, DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH,
                        generate_password)
 from session import (MAX_LOGIN_ATTEMPTS, SESSION_TIMEOUT, USER_ERRORS,
@@ -990,6 +991,14 @@ def main():
         run(args)
 
 def run(args):
+    try:
+        migrated = migrate()
+    except (MigrationError, VaultBusyError) as e:
+        print("Error:", e, file=sys.stderr)
+        sys.exit(1)
+    if migrated.text:       # Not in the output, which scripts may read
+        print(migrated.text, file=sys.stderr)
+
     try:
         clipboard = Clipboard() if args.clipboard else None
     except ClipboardError as e:

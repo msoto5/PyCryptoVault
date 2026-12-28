@@ -1,4 +1,4 @@
-# PyCryptoVault data and Google Drive access: they must never be committed
+# Data and Google Drive access of version 1.0: they must never be committed
 .pycryptovault/
 src/credentials.json
 # Google OAuth client: each user creates their own from the example

@@ -23,6 +23,7 @@ from gui.single_instance import SingleInstance
 from gui.vault_page import HIDDEN_CONTENT
 from gui.window import MainWindow
 from locking import VaultBusyError
+from migration import MigrationError, Migrated
 from vault_app import PyCryptoVault, VaultFileManager
 
 USER = "test_user"
@@ -459,7 +460,8 @@ def test_second_window_shows_the_first_one(app, vaults_dir, runtime_dir):
     tokens = []
     first.show_requested.connect(tokens.append)
 
-    code = ("import sys, vault_app, pycryptovault_gui\n"
+    code = ("import sys, paths, vault_app, pycryptovault_gui\n"
+            "paths.PROJECT_ROOT = '/nonexistent'\n"
             "vault_app.VaultFileManager.DATA_PATH = sys.argv[1]\n"
             "sys.exit(pycryptovault_gui.main())")
     second = subprocess.Popen(
@@ -539,3 +541,44 @@ def test_same_shortcut_shows_and_hides_the_secret(window, other):
     assert (QKeySequence.mnemonic(page.show_button.text()) == QKeySequence("Alt+H"))
     page.show_button.click()
     assert (QKeySequence.mnemonic(page.show_button.text()) == QKeySequence("Alt+H"))
+
+
+### Data of version 1.0
+@pytest.mark.parametrize("result, is_error", [
+    (Migrated("moved"), False), (Migrated("there is more", True), True)])
+def test_main_tells_that_the_data_has_been_moved(
+        app, vaults_dir, runtime_dir, monkeypatch, tmp_path, result, is_error):
+    monkeypatch.setattr(backup, "CREDENTIALS_PATH", str(tmp_path / "credentials.json"))
+    monkeypatch.setattr(pycryptovault_gui, "QApplication", lambda args: app)
+    monkeypatch.setattr(pycryptovault_gui.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(pycryptovault_gui, "migrate", lambda: result)
+    shown = []
+
+    def close():
+        for widget in app.topLevelWidgets():
+            if isinstance(widget, MainWindow) and widget.isVisible():
+                banner = widget.login_page.message
+                shown.append((banner.text(), banner.is_error, banner.isVisible()))
+                widget.close()
+
+    QTimer.singleShot(400, close)
+    assert pycryptovault_gui.main() == 0
+    assert shown == [(result.text, is_error, True)]
+
+
+def test_main_does_not_open_the_window_if_the_data_cannot_be_moved(
+        app, vaults_dir, runtime_dir, monkeypatch):
+    def fail():
+        raise MigrationError("old", "new", "disk full")
+
+    shown = []
+    monkeypatch.setattr(pycryptovault_gui, "QApplication", lambda args: app)
+    monkeypatch.setattr(pycryptovault_gui, "migrate", fail)
+    monkeypatch.setattr(pycryptovault_gui, "MainWindow", None)
+    monkeypatch.setattr(pycryptovault_gui.QMessageBox, "critical",
+                        lambda *args: shown.append(args[-1]))
+    assert pycryptovault_gui.main() == 1
+    assert "disk full" in shown[0]
+    again = SingleInstance(str(vaults_dir))
+    assert again.acquire()      # It can be opened again
+    again.release()
