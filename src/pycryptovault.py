@@ -878,41 +878,41 @@ def menu_start(vault: PyCryptoVault, clipboard=None):
         print("3. Exit")
         choice = ask("Select an option: ")
 
-        if choice == "1":
-            username = ask("Username: ")
-            password = ask_password()
+        if choice == "3":
+            print("Goodbye!")
+            return
+        if choice not in ("1", "2"):
+            print("\nInvalid option. Try again.")
+            continue
+
+        username = ask("Username: ")
+        password = ask_password()
+        # Also while checking the password. Otherwise, continuing the program
+        # much later would open the session
+        with no_suspension():
             try:
-                vault.login(username, password)
-            except AuthException as e:
+                if choice == "1":
+                    vault.login(username, password)
+                else:
+                    vault.register(username, password)
+            except (AuthException, SaveError, FileCorruptedException,
+                    VaultBusyError) as e:
+                if choice == "2":
+                    print("Registration failed:", e)
+                    continue
                 print("Login failed:", e)
+                if not isinstance(e, AuthException):
+                    vault.logout()
+                    continue
                 failed_attempts += 1
                 if failed_attempts >= MAX_LOGIN_ATTEMPTS:
                     print("Too many failed attempts. Closing PyCryptoVault.")
                     return
                 continue
-            except (FileCorruptedException, VaultBusyError) as e:
-                print("Login failed:", e)
-                vault.logout()
-                continue
-        elif choice == "2":
-            username = ask("Username: ")
-            password = ask_password()
-            try:
-                vault.register(username, password)
-            except (AuthException, SaveError, VaultBusyError) as e:
-                print("Registration failed:", e)
-                continue
-        elif choice == "3":
-            print("Goodbye!")
-            return
-        else:
-            print("\nInvalid option. Try again.")
-            continue
 
-        failed_attempts = 0
-        menu_user(vault, clipboard)
+            failed_attempts = 0
+            menu_user(vault, clipboard)
 
-@no_suspension()
 def menu_user(vault: PyCryptoVault, clipboard=None):
     watch.start()
     try:

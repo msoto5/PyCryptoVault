@@ -124,22 +124,43 @@ def test_ctrl_z_does_not_stop_the_inactivity_time(project, terminal):
     assert "Stopped" not in shown and SECRET not in shown
 
 
+@pytest.mark.parametrize("option, action", [("1", "login"), ("2", "register")])
+def test_ctrl_z_is_ignored_while_checking_the_password(
+        project, terminal, option, action):
+    """Otherwise 'fg' would open the session much later, without a password."""
+    shell = terminal("bash", "--norc", "-i", cwd=project / "src")
+    slow = (f"import time; real = p.PyCryptoVault.{action}; "
+            f"p.PyCryptoVault.{action} = lambda *a: "
+            "(print('checking', flush=True), time.sleep(1), real(*a))")
+    (project / "src" / "run.py").write_text(program(before=slow))
+    shell.wait_for("$ ")
+    shell.write(f"{sys.executable} run.py\n")
+    shell.wait_for("Select an option:")
+    shell.write(option + "\n")
+    shell.wait_for("Username:")
+    shell.write((USER if option == "1" else "new_user") + "\n")
+    shell.wait_for("Password:")
+    shell.write(PASSWORD + "\n")
+    shell.wait_for("checking")
+    shell.write("\x1a")
+    assert "Stopped" not in shell.wait_for("User Menu")
+
+
 def test_ctrl_z_works_again_after_the_session(vaults_dir, monkeypatch):
     shutil.copytree(FIXTURES / USER, vaults_dir / USER)
-    vault = PyCryptoVault()
-    vault.login(USER, PASSWORD)
-    during = []
+    answers = iter(["1", USER, "10", "3"])      # Log in, log out and exit
+    handlers = []
 
     def answer(prompt):
-        during.append(signal.getsignal(signal.SIGTSTP))
-        return "10"
+        handlers.append(signal.getsignal(signal.SIGTSTP))
+        return next(answers)
 
     monkeypatch.setattr("builtins.input", answer)
+    monkeypatch.setattr(pycryptovault, "getpass", lambda prompt: PASSWORD)
     monkeypatch.setattr(pycryptovault, "delete_credentials", lambda: None)
     before = signal.getsignal(signal.SIGTSTP)
-    pycryptovault.menu_user(vault)
-    assert during == [signal.SIG_IGN]
-    assert signal.getsignal(signal.SIGTSTP) == before
+    pycryptovault.menu_start(PyCryptoVault())
+    assert handlers == [before, before, signal.SIG_IGN, before]
 
 
 ### Asked to end by the system
