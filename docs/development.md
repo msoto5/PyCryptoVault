@@ -7,6 +7,7 @@ flowchart TD
     User([Terminal]) <--> Client["pycryptovault.py<br/>menu, commands and screens"]
     Client --> PyCryptoVault
     Client --> Passwords["passwords.py"]
+    Client --> Clipboard["clipboard.py"]
     subgraph app [vault_app.py]
         PyCryptoVault --> AuthSystem
         PyCryptoVault --> VaultFileManager
@@ -28,6 +29,7 @@ flowchart TD
 | [`models.py`](../src/models.py) | `Secret`, `ContainerInfo` and `ContainerManager`, the index of containers |
 | [`cipher.py`](../src/cipher.py) | `CryptoManager`, all the cryptography, based on the `cryptography` library |
 | [`passwords.py`](../src/passwords.py) | `generate_password`, the random password generator |
+| [`clipboard.py`](../src/clipboard.py) | `Clipboard`, which copies secrets for a few seconds. It is also run as a separate process |
 | [`backup.py`](../src/backup.py) | `BackupManager`, the backup to Google Drive with the official Google libraries |
 
 ### Data model
@@ -115,6 +117,14 @@ Opening a container uses its key from the index. Everything is decrypted in memo
 - The limit of 3 attempts does not stop someone who has copied the files. PBKDF2 and a good password do.
 - Secrets are edited and deleted by comparing their content, not their position. If another session has changed the container, the wrong secret is not modified.
 
+### Clipboard
+
+- It is off by default (`--clipboard`), because other programs can read the clipboard.
+- A separate process owns the clipboard and clears it, so it is cleared even if PyCryptoVault is closed or killed. The time includes the time the computer is suspended.
+- Stopping `xclip` is not enough: GNOME keeps the last text when the program that offered it ends. The text is replaced with an empty one, but only if the clipboard still has the secret.
+- The secret goes through a pipe. Command arguments are visible to other users, and `wl-copy` writes its input to a file in `/tmp`, so `xclip` is also used on Wayland, through XWayland.
+- WSL is rejected, because clearing the clipboard of Windows has not been tested.
+
 ### Backup
 
 - The backup is a single zip with the encrypted data of all the local users, so an interrupted upload never leaves a mixed copy.
@@ -130,11 +140,13 @@ The general limitations are listed in the [README](../README.md#what-it-does-not
 
 The tests are in [`tests/`](../tests) and use a temporary folder instead of the real data. [`tests/fixtures/test_user`](../tests/fixtures/test_user) is a vault created in advance, with a test password, which checks that library updates do not prevent opening existing vaults. If the file format changes on purpose, it must be created again.
 
+The clipboard tests use a virtual screen, never the real clipboard. They need `xclip` and `Xvfb` (`sudo apt install xclip xvfb`), and are skipped without them. GitHub Actions installs both.
+
 Google Drive is replaced by a server in memory, but the Google client library is the real one.
 
 ## Possible improvements
 
-- Copy a secret to the clipboard.
+- Clipboard on WSL and on more Wayland desktops.
 - A graphical interface.
 - Other cloud services, such as OneDrive.
 - Export and import a single container.

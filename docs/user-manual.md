@@ -72,12 +72,32 @@ The other options are `--no-lowercase`, `--no-uppercase` and `--no-digits`. The 
 | --- | --- |
 | Up / Down | Select a secret |
 | Enter or Space | Show or hide its content |
+| `c` | Copy it, only with [`--clipboard`](#clipboard) |
 | `e` | Edit it |
 | `d` | Delete it, after confirming |
 | Page Up / Page Down | Scroll |
 | `q` or `Esc` | Exit and wipe the screen |
 
 This way the secrets do not stay in the terminal history. `show-container <search> --print` writes them as plain text instead.
+
+### Clipboard
+
+Copying secrets is optional and turned off by default. To use it, install `xclip` (`sudo apt install xclip` on Debian and Ubuntu) and add `--clipboard` before the command, or without a command to use the menu:
+
+```bash
+python pycryptovault.py --clipboard
+python pycryptovault.py --clipboard -u alice show-container web
+```
+
+Press `c` to copy the selected secret, even if it is hidden. **The clipboard is cleared within 10 seconds**, also if you close PyCryptoVault. If you copy something else before, it is not touched.
+
+Before using it, consider the risks:
+
+- During those seconds, any program in your session can read the secret.
+- Clipboard managers and desktops with a clipboard history, such as KDE Plasma, may save it. PyCryptoVault cannot delete it from there, so turn the history off.
+- If the computer shares its clipboard with other devices or with a virtual machine, the secret may reach them.
+
+It works on X11 and on GNOME with Wayland. Other Wayland desktops have not been tested, and may not see what is copied. It does not work on WSL, because Windows keeps its own copy of the clipboard.
 
 ## Google Drive
 

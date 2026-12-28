@@ -1,4 +1,4 @@
-# PyCryptoVault
+# PyCryptoVault :closed_lock_with_key:
 
 [![Tests](https://github.com/msoto5/PyCryptoVault/actions/workflows/tests.yml/badge.svg)](https://github.com/msoto5/PyCryptoVault/actions/workflows/tests.yml)
 
@@ -7,7 +7,9 @@ PyCryptoVault is a command-line vault for passwords and other secrets, written i
 It started as a lab project for the Cybersecurity course at Universidad Autónoma de Madrid (UAM) in 2025, and was later updated with authenticated encryption, safer file handling and automated tests.
 
 > [!WARNING]
-> This is an educational project and has not been audited. Do not use it as your only password manager.
+> This is an educational project. It has only been audited by an LLM. Do not use it as your only password manager.
+
+##### Example of a container with three secrets
 
 ```text
 Container 'web'
@@ -26,6 +28,7 @@ Up/Down: select  Enter: show/hide  e: edit  d: delete  q: exit
 - Containers encrypted with AES-256-GCM, so any modified file is detected
 - Secrets are viewed and edited in a separate screen, and do not stay in the terminal history
 - Random password generator, which saves the password without showing it
+- Optional copy to the clipboard, which is cleared within 10 seconds
 - Sessions close after 5 minutes without activity
 - Optional backup to Google Drive, already encrypted and with access only to its own files
 - Interactive menu, and commands that can be used in scripts
@@ -87,6 +90,7 @@ flowchart TD
 - **Weak passwords.** Someone with a copy of the files can try passwords offline. PBKDF2 makes each attempt slow, but cannot save an easy password.
 - **Old copies.** If someone replaces your files with an older, complete and valid copy, PyCryptoVault does not notice.
 - **Metadata.** User names and the number and size of the containers are visible. Their names and contents are not.
+- **Clipboard history.** If you turn on the clipboard, other programs can read a copied secret, and a clipboard manager may keep it.
 - **A compromised computer.** Malware running as your user can read the memory, the keyboard or the screen.
 
 The [development notes](docs/development.md) explain the design in more detail.
